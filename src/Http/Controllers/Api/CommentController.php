@@ -45,7 +45,7 @@ final readonly class CommentController
             'user_id' => $this->userId(),
             'body' => (string) ($request->validated('body') ?? ''),
             'pin' => $threadStart ? $request->validated('pin') : null,
-            'edit' => $threadStart ? $request->validated('edit') : null,
+            'edit' => $threadStart ? $this->edit($request->validated('edit')) : null,
         ]);
 
         $this->activity->record($board, $this->action($comment), $this->userId(), $round, ['step' => $step, 'comment' => $comment->id]);
@@ -105,6 +105,17 @@ final readonly class CommentController
         throw_if($parent === null || $parent->parent_id !== null, ValidationException::withMessages(['parent_id' => trans('kradan::ui.reply_depth')]));
 
         return $parent->id;
+    }
+
+    /**
+     * An emptied text arrives as to: null (ConvertEmptyStringsToNull) and is stored as to: '', a deletion.
+     *
+     * @param  array{from: string, to: ?string}|null  $edit
+     * @return array{from: string, to: string}|null
+     */
+    private function edit(?array $edit): ?array
+    {
+        return $edit === null ? null : ['from' => $edit['from'], 'to' => (string) ($edit['to'] ?? '')];
     }
 
     private function action(Comment $comment): ActivityAction

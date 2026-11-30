@@ -24,7 +24,7 @@
  *                                  <body data-k-deck> (a slide deck, one step per slide)
  *     cropped {rect, height}       the cropped target moved or resized
  *     scrolled {y, ratio}          the page scrolled (mirrored: true when a scroll request caused it)
- *     edit-end {from, to, keep}    an edit finished (Enter, Esc, blur, or edit-end from the board)
+ *     edit-end {from, to, keep}    an edit finished (Enter, Esc, blur, or edit-end from the board); to '' deletes the text
  *     wheel {x, y, dx, dy, zoom}   a wheel the page can't use: the board pans or zooms instead
  *     contextmenu {x, y}           right-click (Shift + right-click keeps the browser's menu)
  *     pointerdown {}               a press inside the page closes the board's menus
@@ -289,10 +289,11 @@ export function createAgent({ win, doc, parentOrigin }) {
     el.style.outline = outline;
     win.getSelection?.()?.removeAllRanges();
     if (!keep) { el.textContent = before; emit('edit-end', { from, to: before, keep: false }); return; }
+    /* an emptied text is a deletion: it stays empty, and the board saves it as an edit to '' */
     const to = (el.innerText || el.textContent).replace(/\s+/g, ' ').trim();
-    if (!to) { el.textContent = from; }
-    if (!to || to === from) { el.removeAttribute('data-wb-orig'); }
-    emit('edit-end', { from, to: to || from, keep: true });
+    if (!to) { el.textContent = ''; }
+    if (to === from) { el.removeAttribute('data-wb-orig'); }
+    emit('edit-end', { from, to, keep: true });
   }
 
   function onMessage(e) {

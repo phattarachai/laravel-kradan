@@ -30,7 +30,7 @@ final class CommentRequest extends FormRequest
             'pin.box.texts.*' => ['string', 'max:2000'],
             'edit' => ['nullable', 'array'],
             'edit.from' => ['required_with:edit', 'string', 'max:2000'],
-            'edit.to' => ['required_with:edit', 'string', 'max:2000'],
+            'edit.to' => ['present_with:edit', 'nullable', 'string', 'max:2000'],
         ];
     }
 }

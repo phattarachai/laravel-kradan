@@ -180,6 +180,17 @@ it('threads comments one level deep, with pins and edits', function (): void {
         ->toMatchArray(['comment' => 2, 'pin' => 1, 'edit' => 1]);
 });
 
+it('saves an emptied text as an edit to an empty string, a deletion', function (): void {
+    publishRound();
+    $url = '/kradan/api/boards/t188-manual-so/rounds/1/comments';
+    $pin = ['option' => 'A', 'device' => 'phone', 'src' => 'crop', 'x' => 0, 'y' => 0];
+
+    actingAs(kradanUser('นิดา'))->postJson($url, ['step' => QUESTION, 'body' => '', 'edit' => ['from' => 'ไม่ต้องใช้ ssh tunnel', 'to' => ''], 'pin' => $pin])
+        ->assertCreated()->assertJsonPath('edit', ['from' => 'ไม่ต้องใช้ ssh tunnel', 'to' => '']);
+    actingAs(kradanUser('นิดา'))->postJson($url, ['step' => QUESTION, 'edit' => ['from' => 'ส่ง'], 'pin' => $pin])
+        ->assertJsonValidationErrors('edit.to');
+});
+
 it('lets only the author edit or delete a comment', function (): void {
     publishRound();
     $author = kradanUser('นิดา');

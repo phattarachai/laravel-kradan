@@ -7,6 +7,7 @@ return [
     'skip' => 'skip',
     'read' => 'read',
     'no_answer' => 'no answer yet',
+    'removed' => 'delete',
     'unknown_user' => 'User #:id',
     'round_readonly' => 'This is an earlier round and is read-only.',
     'picks_locked' => 'This board is decided; picks are locked.',
