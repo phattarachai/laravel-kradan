@@ -56,7 +56,7 @@ T188 Manual SO ก่อนยืนยัน · รอบ 2 · https://…/krad
 - Every option lists who picked it. It is a discussion, not a vote: weigh the comments and who wrote them.
 - `ข้าม` means looked, no preference. `อ่านแล้ว` on a screen step means seen.
 - `📍` is a pin on a spot (option, device, the text under it). `▭` is a boxed area. `✎` is an exact
-  string to find and replace in the source.
+  string to find and replace in the source; `✎ ลบ “…”` (`delete “…”` in English) means remove that text.
 - `ยังไม่มีคนตอบ` means nobody answered that step yet.
 - Users also add things to the board: `🗒` a note, `🖼` an image and `📎` a file (pull saves both under
   `attachments/`, at the path in brackets: open images to look at them), `➚` an arrow at a text, `▭` a box

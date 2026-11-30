@@ -3,8 +3,8 @@
  * The workbench's LocalStore uses it; tests/Fixtures/export holds the case both sides are checked against.
  */
 const WORDS = {
-  th: { round: 'รอบ {n}', skip: 'ข้าม', read: 'อ่านแล้ว', no_answer: 'ยังไม่มีคนตอบ', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้' },
-  en: { round: 'round {n}', skip: 'skip', read: 'read', no_answer: 'no answer yet', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near' },
+  th: { round: 'รอบ {n}', skip: 'ข้าม', read: 'อ่านแล้ว', no_answer: 'ยังไม่มีคนตอบ', removed: 'ลบ', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้' },
+  en: { round: 'round {n}', skip: 'skip', read: 'read', no_answer: 'no answer yet', removed: 'delete', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near' },
 };
 const INDENT = '   ';
 
@@ -24,6 +24,8 @@ export function localPath(id, name) {
 
 /* an edit's from/to on one line: a multi-line text would break the review's lines and indent */
 const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+/* “from” → “to”; an edit to '' deleted the text: ลบ “from” */
+const editWords = (e, removed) => (oneLine(e.to) === '' ? `${removed} “${oneLine(e.from)}”` : `“${oneLine(e.from)}” → “${oneLine(e.to)}”`);
 /* a drawing's note, after its line ("▭ … ตีกรอบ “…”: why") */
 const noted = (line, text) => (String(text ?? '').trim() ? `${line}: ${String(text).trim()}` : line);
 const where = (...parts) => { const p = parts.filter(x => x !== null && x !== undefined && x !== ''); return p.length ? ` (${p.join(', ')})` : ''; };
@@ -65,7 +67,7 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
     const who = name(c.user);
     if (c.edit) {
       const body = String(c.body || '').trim() === '' ? '' : `: ${c.body}`;
-      return `✎ ${who}${where(c.pin?.option)}: “${oneLine(c.edit.from)}” → “${oneLine(c.edit.to)}”${body}`;
+      return `✎ ${who}${where(c.pin?.option)}: ${editWords(c.edit, w.removed)}${body}`;
     }
     if (c.pin) {
       const box = c.pin.box || null;
@@ -119,9 +121,9 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
  * added; a ภาพรวม note saved before the box was removed at the end, and the compact "Q1:A+B  Q2:ข้าม" line last.
  */
 const LOCAL = {
-  th: { all: 'ทั้งหมด', skip: 'ข้าม', read: 'อ่านแล้ว', overall: 'Overall', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้',
+  th: { all: 'ทั้งหมด', removed: 'ลบ', skip: 'ข้าม', read: 'อ่านแล้ว', overall: 'Overall', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้',
     dev: { desktop: 'เดสก์ท็อป', laptop: 'โน้ตบุ๊ก', tablet: 'แท็บเล็ต', phone: 'มือถือ', custom: 'กว้าง' } },
-  en: { all: 'all', skip: 'skip', read: 'read', overall: 'Overall', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near',
+  en: { all: 'all', removed: 'delete', skip: 'skip', read: 'read', overall: 'Overall', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near',
     dev: { desktop: 'desktop', laptop: 'laptop', tablet: 'tablet', phone: 'phone', custom: 'width' } },
 };
 
@@ -160,7 +162,7 @@ export function reviewLocal({ title, steps = [], picks = [], comments = [], item
         const p = c.pin, said = p.box ? q((p.box.texts || []).slice(0, 3)) : p.text ? q([p.text]) : '';
         return `${p.box ? '▭' : '📍'}${i + 1} ${at(p.option, p.device, p.src, said)}: ${c.body}`;
       }),
-      ...top.filter(c => c.edit).map(c => `✎ ${at(c.pin?.option, c.pin?.device, c.pin?.src)}: “${oneLine(c.edit.from)}” → “${oneLine(c.edit.to)}”`),
+      ...top.filter(c => c.edit).map(c => `✎ ${at(c.pin?.option, c.pin?.device, c.pin?.src)}: ${editWords(c.edit, w.removed)}`),
       ...items.filter(it => it.step === key && !it.draft && !it.pending && !bare(it)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
         .flatMap(it => block('', itemLine(it))),
     ];

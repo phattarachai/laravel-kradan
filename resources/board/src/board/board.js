@@ -648,11 +648,13 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     $$('#panel .k-ppane').forEach(p => { p.hidden = p.id !== `ppane-${panelTab}`; });
     items.markRows();
   }
+  /* “from” → “to”, or ลบ “from” when the text was emptied */
+  const editLine = e => (e.to === '' ? t('edit_removed', { text: e.from }) : `“${e.from}” → “${e.to}”`);
   function where(c) {
     const p = c.pin;
     if (!p) { return ''; }
     const dev = p.src === 'crop' ? '' : devName(p.device);
-    if (c.edit) { return `<div class="k-at"><span class="k-pnum edit">✎</span>${esc([p.option, dev].filter(Boolean).join(' '))} “${esc(c.edit.from)}” → “${esc(c.edit.to)}”</div>`; }
+    if (c.edit) { return `<div class="k-at"><span class="k-pnum edit">✎</span>${esc([p.option, dev].filter(Boolean).join(' '))} ${esc(editLine(c.edit))}</div>`; }
     return `<div class="k-at" data-pinref="${c.id}"><span class="k-pnum ${p.box ? 'box' : ''}">${pinNo(c)}</span>${esc([p.option, dev, p.text ? `“${p.text}”` : ''].filter(Boolean).join(' '))}</div>`;
   }
   /* in the pin's popover (pop) the reply box is always open, and editing happens in the panel */
@@ -1019,7 +1021,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const pin = { option: f.opt.key || null, device: f.cell.dev, src: frameSrc(f), x: 0, y: 0, text: '', box: null };
     const mine = edits(step().key).filter(c => isMe(c.user) && c.edit.from === d.from && c.pin?.src === pin.src && (c.pin?.option || '') === (pin.option || '') && c.pin?.device === pin.device);
     for (const c of mine) { await removeComment(c.id, false); }
-    if (d.to && d.to !== d.from) { await postComment({ step: step().key, body: '', pin, edit: { from: d.from, to: d.to } }); }
+    if (typeof d.to === 'string' && d.to !== d.from) { await postComment({ step: step().key, body: '', pin, edit: { from: d.from, to: d.to } }); }
     frames.forEach(applyEdits);
   }
 
@@ -1271,7 +1273,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
         const ans = (s.options || []).map(o => [o.key, ps.filter(x => x.options.includes(o.key)).map(x => x.user.name)]).filter(([, n]) => n.length).map(([k, n]) => (caps.multiUser ? `${k}: ${n.join(', ')}` : k)).join(caps.multiUser ? ' · ' : ' + ');
         const cms = (p.comments || []).filter(c => c.step === s.key);
         const head = s.group && s.group !== r.steps[i - 1]?.group ? `<div class="grp">${esc(s.group)}</div>` : '';
-        return `${head}<a class="q" href="${roundUrl(r, i + 1)}"><span class="tnum">${i + 1}.</span><span class="t">${esc(s.title)}</span>${ans ? `<span class="a">→ ${esc(ans)}</span>` : ''}</a>${cms.length ? `<div class="d">${cms.map(c => `${caps.multiUser ? `${esc(c.user.name)}: ` : ''}${esc(c.edit ? `“${c.edit.from}” → “${c.edit.to}”` : c.body)}`).join('<br>')}</div>` : ''}`;
+        return `${head}<a class="q" href="${roundUrl(r, i + 1)}"><span class="tnum">${i + 1}.</span><span class="t">${esc(s.title)}</span>${ans ? `<span class="a">→ ${esc(ans)}</span>` : ''}</a>${cms.length ? `<div class="d">${cms.map(c => `${caps.multiUser ? `${esc(c.user.name)}: ` : ''}${esc(c.edit ? editLine(c.edit) : c.body)}`).join('<br>')}</div>` : ''}`;
       }).join('');
       return `<section id="round-${r.number}" class="${r.number === R.number ? 'cur' : ''}"><div class="rh"><b>${esc(r.title)}</b><span>${esc([shortDate(r.pushed_at), t('answered_people', { n: people.size })].join(' · '))}</span><a href="${roundUrl(r)}">${t('open_round')}</a></div>${body}</section>`;
     }));

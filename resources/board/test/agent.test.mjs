@@ -235,3 +235,25 @@ test('a crop hides the rest of the page but keeps its shared svg defs and anythi
   assert.equal(off('b'), false, 'a new crop clears the last one');
   assert.equal(document.querySelectorAll('[data-wb-defs]').length, 1);
 });
+
+test('an emptied text is a deletion: it stays empty, reports to "", and apply-edits keeps or undoes it', async () => {
+  const { parseHTML } = await import('linkedom');
+  const { document } = parseHTML('<body><p id="t">ราคานี้รวม VAT แล้ว</p><p>อื่น</p></body>');
+  const el = document.getElementById('t');
+  el.focus = () => {};
+  document.elementFromPoint = () => el;
+  const w = fakeWin();
+  Object.assign(w.win, { focus: () => {}, getSelection: () => ({ selectAllChildren() {}, removeAllRanges() {} }) });
+  const a = createAgent({ win: w.win, doc: document, parentOrigin: APP });
+
+  assert.deepEqual(a.handlers['edit-begin']({ x: 1, y: 1 }), { from: 'ราคานี้รวม VAT แล้ว' });
+  el.textContent = ' ';
+  a.handlers['edit-end']({ keep: true });
+  assert.deepEqual(w.posted.at(-1).msg, { kradan: 1, type: 'edit-end', from: 'ราคานี้รวม VAT แล้ว', to: '', keep: true });
+  assert.equal(el.textContent, '');
+
+  a.handlers['apply-edits']({ edits: [{ from: 'ราคานี้รวม VAT แล้ว', to: '' }] });
+  assert.equal(el.textContent, '', 'a saved deletion stays empty');
+  a.handlers['apply-edits']({ edits: [] });
+  assert.equal(el.textContent, 'ราคานี้รวม VAT แล้ว', 'its comment deleted, the text comes back');
+});

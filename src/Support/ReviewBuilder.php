@@ -256,7 +256,7 @@ final class ReviewBuilder
             $where = $this->where($comment->pin['option'] ?? null);
             $body = trim($comment->body) === '' ? '' : ": {$comment->body}";
 
-            return "✎ {$name}{$where}: “".self::oneLine($comment->edit['from']).'” → “'.self::oneLine($comment->edit['to'])."”{$body}";
+            return "✎ {$name}{$where}: ".self::editWords($comment->edit).$body;
         }
 
         if ($comment->pin !== null) {
@@ -279,6 +279,19 @@ final class ReviewBuilder
         $lines = explode("\n", trim(str_replace("\r\n", "\n", $text)));
 
         return array_map(fn (string $line, int $i): string => $indent.($i === 0 ? '' : '  ').$line, $lines, array_keys($lines));
+    }
+
+    /**
+     * “from” → “to”; an edit to '' deleted the text, and reads as ลบ “from”.
+     *
+     * @param  array{from: string, to: ?string}  $edit
+     */
+    private static function editWords(array $edit): string
+    {
+        $from = self::oneLine($edit['from']);
+        $to = self::oneLine($edit['to'] ?? '');
+
+        return $to === '' ? Kradan::trans('removed')." “{$from}”" : "“{$from}” → “{$to}”";
     }
 
     /**

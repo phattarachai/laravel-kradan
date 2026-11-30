@@ -46,7 +46,7 @@ Follow it in order. Stop where it says to wait.
    make a public link (see [Sharing](#sharing)) and give that instead. When they want a file, point them to the
    board's แชร์ → บันทึกเป็น PDF (see [PDF](#pdf)); don't render one yourself.
 8. **Revise.** When the user says there are comments, `php artisan kradan:pull <slug>` and read `review.md` (the
-   `kradan` skill explains its lines). `✎ “from” → “to”` is an exact string to replace. Apply, preview, push again.
+   `kradan` skill explains its lines). `✎ “from” → “to”` is an exact string to replace; `✎ ลบ “…”` removes it. Apply, preview, push again.
    - Same `data-dp` title → the round is replaced, viewers see มีอัปเดต on the changed slides.
    - A new title (`… รอบ 2`) → a new round when the deck's content changes meaningfully; old rounds stay readable.
    - Keep each slide's `data-title` stable across rounds: comments and มีอัปเดต are keyed by it.
