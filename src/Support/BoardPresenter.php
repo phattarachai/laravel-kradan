@@ -13,6 +13,7 @@ use Phattarachai\Kradan\Kradan;
 use Phattarachai\Kradan\Models\Board;
 use Phattarachai\Kradan\Models\Comment;
 use Phattarachai\Kradan\Models\Item;
+use Phattarachai\Kradan\Models\Layout;
 use Phattarachai\Kradan\Models\Pick;
 use Phattarachai\Kradan\Models\Round;
 use Phattarachai\Kradan\Models\Viewer;
@@ -79,7 +80,7 @@ final readonly class BoardPresenter
             'current' => $current?->number,
             'latest' => $rounds->last()?->number,
             'picks_locked' => $board->status !== BoardStatus::Open,
-            ...($current instanceof Round ? $this->answers($current, $user) : ['picks' => [], 'comments' => [], 'progress' => []]),
+            ...($current instanceof Round ? $this->answers($current, $user) : ['picks' => [], 'comments' => [], 'progress' => [], 'layout' => (object) []]),
             'items' => $this->items($board, $user),
             'uploads' => [
                 'max_kb' => (int) config('kradan.uploads.max_kb', 20480),
@@ -254,7 +255,7 @@ final readonly class BoardPresenter
     }
 
     /**
-     * @return array{picks: list<array<string, mixed>>, comments: list<array<string, mixed>>, progress: list<array<string, mixed>>}
+     * @return array{picks: list<array<string, mixed>>, comments: list<array<string, mixed>>, progress: list<array<string, mixed>>, layout: object}
      */
     private function answers(Round $round, Authenticatable $user): array
     {
@@ -262,6 +263,7 @@ final readonly class BoardPresenter
             'picks' => $round->picks()->oldest('id')->get()->map($this->pick(...))->values()->all(),
             'comments' => $this->comments($round, $user),
             'progress' => ReviewBuilder::for($round)->progress(),
+            'layout' => (object) (Layout::query()->where(['round_id' => $round->id, 'user_id' => (string) $user->getAuthIdentifier()])->value('steps') ?? []),
         ];
     }
 

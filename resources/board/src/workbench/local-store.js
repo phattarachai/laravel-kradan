@@ -7,6 +7,7 @@
  */
 import { readSteps, pageTweaks } from '../agent.js';
 import { reviewLocal } from '../board/export.js';
+import { cleanLayout } from '../board/layout.js';
 import { ME, upgrade, emptyState, syncNotes, createMapper, toPayload, setPick, addComment, editComment, deleteComment, answered, reviewJson, fromReviewJson } from './state.js';
 
 export const LOCAL_CAPS = { multiUser: false, presence: false, decide: false, send: true, pages: true, uploads: true };
@@ -135,6 +136,18 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     return out;
   }
   const readOnly = () => Object.assign(new Error('read-only'), { status: 409 });
+  /* จัดเรียง: where this browser dragged the frames, per round title and step; a way of looking, kept out of the
+     state so it never reaches the review or counts as an answer */
+  const LAYOUT_KEY = `wb:layout:${PATH}`;
+  const layoutOf = r => get(LAYOUT_KEY)?.[r.title] || {};
+  function putLayout(r, step, frames) {
+    const all = get(LAYOUT_KEY) || {}, mine = { ...(all[r.title] || {}) };
+    const clean = cleanLayout(frames);
+    if (Object.keys(clean).length) { mine[step] = clean; } else { delete mine[step]; }
+    if (Object.keys(mine).length) { all[r.title] = mine; } else { delete all[r.title]; }
+    set(LAYOUT_KEY, all);
+    return { layout: clean };
+  }
 
   async function board(slug, number) {
     if (!latest) { await refreshLatest(); await loadRounds(); }
@@ -152,7 +165,7 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
       slug: SLUG, title: latest.title, label: latest.title, task_ref: '', status: 'open', url: MAIN.href,
       decided_at: null, decided_by: null, picks_locked: false,
       rounds, current: r.number, latest: ROUNDS.at(-1).number,
-      picks, comments: [...comments.filter(c => !c.item_id), ...itemReplies], items: items(), viewers: [],
+      picks, comments: [...comments.filter(c => !c.item_id), ...itemReplies], items: items(), viewers: [], layout: layoutOf(r),
       seen_prints: look?.prints || null, uploads: { max_kb: 10240, types: [] }, changed_at: changedAt,
     };
   }
@@ -266,6 +279,7 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     board,
     pick: async (slug, round, step, body) => { guard(round); return writeLatest((s, map) => setPick(s, map, step, body, me)); },
     comment: async (slug, round, body) => { guard(round); return writeLatest((s, map) => addComment(s, map, body, me, now())); },
+    layout: async (slug, round, step, frames) => putLayout(roundOf(+round), step, frames),
     editComment: (id, text) => writeLatest((s, map) => editComment(s, map, id, text, me)),
     deleteComment: id => writeLatest(s => deleteComment(s, id)),
     heartbeat,

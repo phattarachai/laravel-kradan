@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { cleanLayout } from '../src/board/layout.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -244,7 +245,7 @@ function boardPayload(b, me, number) {
     decided_at: b.decided_at, decided_by: b.decided_by, updated_at: b.rounds.at(-1).pushed_at, url: boardUrl(b),
     rounds: b.rounds.map(r => ({ number: r.number, title: r.title, pushed_at: r.pushed_at, steps: r.steps, prints: r.prints, base_url: baseUrl(r), readonly: r.number !== latest })),
     current: cur.number, latest, picks_locked: b.status !== 'open' || cur.number !== latest,
-    picks, comments, items, uploads: UPLOADS, changed_at: b.changedAt,
+    picks, comments, items, uploads: UPLOADS, changed_at: b.changedAt, layout: b.layouts?.[`${cur.number}|${me}`] || {},
     progress: [...people.values()].map(u => ({ user: u, answered: cur.steps.filter(s => picks.some(p => p.user.id === u.id && p.step === s.key) || live.some(c => c.user.id === u.id && c.step === s.key)).length, total: cur.steps.length })),
     viewers: viewersOf(b),
     seen_prints: b.viewers[me]?.seen_prints || null,
@@ -375,6 +376,15 @@ async function api(req, res, url, me) {
     pick(b, r, step, me, Array.isArray(body?.options) ? body.options.map(String) : [], !!body?.seen, 0, body && 'tweaks' in body ? body.tweaks : undefined);
     touch(b);
     return sendJson(res, 200, { picks: Object.values(b.picks[r.number] || {}).filter(x => x.step === step) });
+  }
+  if ((m = p.match(/^boards\/([^/]+)\/rounds\/(\d+)\/layout\/(.+)$/)) && req.method === 'PUT') {
+    const b = find(m[1]), r = b?.rounds.find(x => x.number === +m[2]), step = decodeURIComponent(m[3]);
+    if (!r || !r.steps.some(s => s.key === step)) { return sendJson(res, r ? 422 : 404, {}); }
+    const body = await readBody(req), frames = cleanLayout(body?.frames), k = `${r.number}|${me}`;
+    b.layouts ||= {};
+    b.layouts[k] = { ...(b.layouts[k] || {}), [step]: frames };
+    if (!Object.keys(frames).length) { delete b.layouts[k][step]; }
+    return sendJson(res, 200, { layout: frames });
   }
   if ((m = p.match(/^boards\/([^/]+)\/rounds\/(\d+)\/comments$/)) && req.method === 'POST') {
     const b = find(m[1]), r = b?.rounds.find(x => x.number === +m[2]);
