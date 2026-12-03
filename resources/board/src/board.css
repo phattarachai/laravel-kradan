@@ -127,7 +127,7 @@ img.k-logo { background: none; }
 .k-canvas { grid-area: canvas; position: relative; overflow: hidden; min-width: 0; background-color: var(--canvas); background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 20px 20px; }
 .k-canvas.tool-hand, .k-canvas.tool-hand .vp, .k-canvas.spacepan, .k-canvas.spacepan .vp { cursor: grab; }
 .k-canvas.dragging, .k-canvas.dragging .vp { cursor: grabbing !important; }
-.k-canvas.tool-hand iframe, .k-canvas.spacepan iframe, .k-canvas.tool-pin iframe, .k-canvas.tool-box iframe, .k-canvas.tool-edit iframe, .k-canvas.dragging iframe { pointer-events: none; }
+.k-canvas.tool-hand iframe, .k-canvas.spacepan iframe, .k-canvas.tool-pin iframe, .k-canvas.tool-box iframe, .k-canvas.tool-edit iframe, .k-canvas.tool-style iframe, .k-canvas.dragging iframe { pointer-events: none; }
 .k-canvas.editing iframe { pointer-events: auto !important; }
 .k-canvas.editing .pinlayer { pointer-events: none !important; }
 .k-board { position: absolute; left: 0; top: 0; width: max-content; transform-origin: 0 0; display: flex; flex-direction: column; gap: calc(28px / var(--lz, 1)); }
@@ -174,6 +174,8 @@ figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none
 .pinlayer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .tool-pin .pinlayer, .tool-box .pinlayer { pointer-events: auto; cursor: crosshair; }
 .tool-edit .pinlayer { pointer-events: auto; cursor: text; }
+.tool-style .pinlayer { pointer-events: auto; cursor: default; }
+.tool-style .pinlayer.moving { cursor: move; }
 .pinmark { position: absolute; width: calc(22px / var(--z, 1)); height: calc(22px / var(--z, 1)); transform: translate(-50%, -100%); border-radius: 50% 50% 50% 0; background: var(--pin); color: #fff; font-size: calc(12px / var(--z, 1)); font-weight: 600; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.3); pointer-events: auto; cursor: pointer; }
 .boxmark { position: absolute; border: calc(2px / var(--z, 1)) solid var(--pin); background: rgba(232,89,12,.07); border-radius: calc(3px / var(--z, 1)); }
 .boxmark[data-pin] { pointer-events: auto; cursor: pointer; }
@@ -262,6 +264,16 @@ figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none
 .k-twreset svg { width: 14px; height: 14px; }
 .k-twreset:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .k-twreset:disabled { visibility: hidden; }
+/* จัดวาง: the selected element's properties, above everything else in the panel while the tool is on */
+.k-styler { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.k-sth { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+.k-sth .t { flex: 1; min-width: 0; font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-stag { font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--hover); color: var(--ink); }
+.k-stnum { display: flex; align-items: center; gap: 4px; }
+.k-stnum button { width: 28px; height: 28px; border: 1px solid var(--line); background: var(--bg, #fff); border-radius: 6px; font-size: 15px; line-height: 1; color: var(--ink); padding: 0; }
+.k-stnum button:hover { background: var(--hover); }
+.k-stnum input { width: 64px; height: 28px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font: inherit; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.k-stnum span { font-size: 12px; color: var(--mute); }
 .k-twown { font-size: 12px; color: var(--mute); }
 .k-seg { display: inline-flex; flex-wrap: wrap; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
 .k-seg button { border: 0; background: none; border-radius: 6px; padding: 3px 10px; font-size: 13px; color: var(--mute); min-width: 28px; }

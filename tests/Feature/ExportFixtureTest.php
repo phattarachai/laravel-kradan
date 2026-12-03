@@ -88,6 +88,7 @@ function seedExportFixture(array $fixture): Round
             'body' => $comment['body'],
             'pin' => $comment['pin'],
             'edit' => $comment['edit'],
+            'style' => $comment['style'] ?? null,
             ...$at($comment['created_at']),
         ]);
     }

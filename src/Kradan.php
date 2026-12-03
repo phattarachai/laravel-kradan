@@ -19,7 +19,7 @@ use UnhandledMatchError;
  */
 final class Kradan
 {
-    public const string VERSION = '0.7.0';
+    public const string VERSION = '0.8.0';
 
     /** @var (Closure(Authenticatable, string): ?bool)|null */
     private static ?Closure $authUsing = null;

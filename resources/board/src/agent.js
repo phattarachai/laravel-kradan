@@ -20,6 +20,12 @@
  *     hash {hash}                follow a sibling frame's hash (tap sync)
  *     tweak {vars, attrs}        set the page's tweaks: custom properties on :root, data-tweak-* on <html>; what an
  *                                earlier tweak set and this one leaves out goes back → {applied}
+ *     style-pick {x, y, keep?}   จัดวาง: select the element at a point (keep: the selected one, when the point is on it),
+ *     style-pick {sel, text, up} or the box around one → {sel, text, tag, values, vars, flex} or {sel: null}
+ *     style-mark {sel?, text?}   outline the selected element, or nothing
+ *     style-hover {x?, y?}       a lighter outline on what a press would select, or nothing
+ *     apply-styles {styles}      show these [{sel, text, props: {prop: value}, move: {dx, dy}}], put the rest back
+ *                                → {applied}
  *
  *   frame → board (events, no `re`)
  *     ready {steps, height, url, deck}   on load: the page's steps as the workbench reads them; deck when
@@ -39,6 +45,7 @@
  */
 
 import { parseTweaks, mergeTweaks } from './board/tweaks.js';
+import { STYLE_PROPS, MAX_MOVE, styleValue } from './board/styles.js';
 
 const OFF = 'data-wb-off';
 const DEFS = 'data-wb-defs';
@@ -55,6 +62,22 @@ function keptByCrop(el) {
 const MAX_EDIT = 200;
 const TWEAK_VAR = /^--[A-Za-z0-9_-]{1,64}$/;
 const TWEAK_ATTR = /^data-tweak-[a-z0-9_-]{1,32}$/;
+/* the outlines จัดวาง draws: never selected, never quoted */
+const MARKS = ['kradan-hl', 'kradan-sel', 'kradan-hov'];
+const MARKED = MARKS.map(id => `#${id}`).join(', ');
+const MAX_VARS = 32;
+
+/* a CSS path to an element: from the nearest ancestor with a unique id, else from <body>, :nth-of-type where a
+   sibling shares the tag. What a style is anchored by, with the element's words */
+export function selectorOf(el) {
+  const doc = el.ownerDocument, parts = [];
+  for (let x = el; x && x.nodeType === 1 && x !== doc.body && x !== doc.documentElement; x = x.parentElement) {
+    if (x.id && /^[A-Za-z][\w-]{0,63}$/.test(x.id) && doc.querySelectorAll(`#${x.id}`).length === 1) { parts.unshift(`#${x.id}`); return parts.join(' > '); }
+    const tag = x.localName, sibs = x.parentElement ? [...x.parentElement.children].filter(c => c.localName === tag) : [x];
+    parts.unshift(sibs.length > 1 ? `${tag}:nth-of-type(${sibs.indexOf(x) + 1})` : tag);
+  }
+  return ['body', ...parts].join(' > ');
+}
 
 /* the element whose own text sits at a point: what a pin names and what แก้คำ edits */
 export function textTarget(el) {
@@ -66,6 +89,28 @@ export function textTarget(el) {
 }
 
 const firstLine = (s, n = 40) => String(s || '').trim().split('\n')[0].trim().slice(0, n);
+/* an element's first words, the anchor's text and what the review quotes */
+const wordsOf = el => firstLine(el.innerText || el.textContent);
+
+/* the element a style names: its selector when the words still match, else the element with those words (the page
+   moved it), else the selector alone (the words were edited) */
+export function findStyled(doc, sel, text) {
+  let bySel = null;
+  try { bySel = doc.querySelector(sel); } catch { bySel = null; }
+  if (bySel && (!text || wordsOf(bySel) === text)) { return bySel; }
+  if (text) {
+    /* a wrapper shares its child's first line: the one with the selector's tag, else the first */
+    const tag = (sel.match(/(?:^|[\s>])([a-z][a-z0-9-]*)(?::nth-of-type\(\d+\))?\s*$/) || [])[1];
+    const walk = doc.createTreeWalker(doc.body, 1 /* SHOW_ELEMENT */);
+    const found = [];
+    for (let el = walk.nextNode(); el && found.length < 50; el = walk.nextNode()) {
+      if (!el.closest(MARKED) && wordsOf(el) === text) { found.push(el); }
+    }
+    const best = found.find(el => el.localName === tag) || found[0];
+    if (best) { return best; }
+  }
+  return bySel;
+}
 
 /* an option is words only when its body is a few elements of text with no picture, control or colour: an empty
    element is a slot a script fills, so it counts as a picture, and a box may only be a pale, colourless sheet around
@@ -138,7 +183,8 @@ export function readSteps(doc) {
 
 export function createAgent({ win, doc, parentOrigin }) {
   const parent = win.parent;
-  const state = { target: null, editing: null, mirrorY: null, observer: null, overlay: null, tweaked: { vars: new Set(), attrs: new Set() } };
+  const state = { target: null, editing: null, mirrorY: null, observer: null, overlay: null, tweaked: { vars: new Set(), attrs: new Set() },
+    styled: new Map(), selected: null };
 
   const post = msg => parent.postMessage({ kradan: 1, ...msg }, parentOrigin);
   const emit = (type, data = {}) => post({ type, ...data });
@@ -203,7 +249,7 @@ export function createAgent({ win, doc, parentOrigin }) {
       const range = doc.createRange();
       for (let n = walk.nextNode(); n && out.length < 8; n = walk.nextNode()) {
         const s = n.textContent.trim();
-        if (!s || n.parentElement.closest(`[${OFF}], script, style, #kradan-hl`)) { continue; }
+        if (!s || n.parentElement.closest(`[${OFF}], script, style, ${MARKED}`)) { continue; }
         range.selectNodeContents(n);
         const r = range.getBoundingClientRect();
         const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -299,7 +345,134 @@ export function createAgent({ win, doc, parentOrigin }) {
       state.tweaked = { vars: new Set(v.map(([k]) => k)), attrs: new Set(a.map(([k]) => k)) };
       return { applied: v.length + a.length };
     },
+
+    'style-pick'({ x, y, keep, sel, text, up }) {
+      let el = null;
+      if (up && typeof sel === 'string') {
+        const cur = findStyled(doc, sel, typeof text === 'string' ? text : '');
+        el = cur && pickable(cur.parentElement);
+      } else {
+        const kept = keep && typeof keep.sel === 'string' ? findStyled(doc, keep.sel, typeof keep.text === 'string' ? keep.text : '') : null;
+        el = kept && inside(kept, +x, +y) ? kept : pickable(doc.elementFromPoint(+x, +y));
+      }
+      if (!el) { mark('kradan-sel', null); return { sel: null }; }
+      state.selected = el;
+      mark('kradan-sel', el);
+      mark('kradan-hov', null);
+      return describe(el);
+    },
+
+    'style-mark'({ sel, text }) {
+      const el = typeof sel === 'string' ? findStyled(doc, sel, typeof text === 'string' ? text : '') : null;
+      state.selected = el;
+      mark('kradan-sel', el);
+      if (!el) { mark('kradan-hov', null); }
+      return { found: !!el };
+    },
+
+    'style-hover'({ x, y }) {
+      const el = typeof x === 'number' ? pickable(doc.elementFromPoint(x, y)) : null;
+      mark('kradan-hov', el && el !== state.selected ? el : null);
+      return {};
+    },
+
+    /* only listed properties with valid values (styles.js), and a whole-pixel translate: nothing here can run */
+    'apply-styles'({ styles }) {
+      const want = Array.isArray(styles) ? styles.slice(0, 500) : [];
+      state.styled.forEach((orig, el) => { if (orig === null) { el.removeAttribute('style'); } else { el.setAttribute('style', orig); } });
+      state.styled.clear();
+      let applied = 0;
+      want.forEach(s => {
+        if (!s || typeof s.sel !== 'string') { return; }
+        const el = findStyled(doc, s.sel, typeof s.text === 'string' ? s.text : '');
+        if (!el || el.closest(MARKED)) { return; }
+        if (!state.styled.has(el)) { state.styled.set(el, el.getAttribute('style')); }
+        Object.entries(s.props && typeof s.props === 'object' ? s.props : {}).forEach(([p, v]) => {
+          const value = styleValue(p, v);
+          if (value === null) { return; }
+          /* padding-block and padding-inline set both sides; important, so the page's own rule can't win */
+          el.style.setProperty(p, value, 'important');
+        });
+        const dx = Math.round(+s.move?.dx || 0), dy = Math.round(+s.move?.dy || 0);
+        if ((dx || dy) && Math.abs(dx) <= MAX_MOVE && Math.abs(dy) <= MAX_MOVE) { el.style.setProperty('translate', `${dx}px ${dy}px`, 'important'); }
+        applied++;
+      });
+      mark('kradan-sel', state.selected?.isConnected ? state.selected : null);
+      return { applied };
+    },
   };
+
+  /* what a press selects: the element under it, a drawing as a whole, never the page itself or an outline */
+  function pickable(el) {
+    if (!el || el.nodeType !== 1) { return null; }
+    let x = el;
+    for (let s = el.closest('svg'); s; s = s.parentElement?.closest('svg')) { x = s; }
+    if (x === doc.body || x === doc.documentElement || x.closest(MARKED)) { return null; }
+    return x;
+  }
+  function inside(el, x, y) {
+    const r = el.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+  /* an outline over an element, in page coordinates so scrolling carries it */
+  function mark(id, el) {
+    let o = doc.getElementById(id);
+    if (!el) { o?.remove(); return; }
+    if (!o) {
+      o = doc.createElement('div');
+      o.id = id;
+      doc.body.appendChild(o);
+    }
+    const r = el.getBoundingClientRect(), sx = win.scrollX || 0, sy = scroller().scrollTop || 0;
+    const line = id === 'kradan-sel' ? '2px solid #2563eb' : '1.5px dashed #2563eb';
+    o.style.cssText = `position:absolute;z-index:2147483646;pointer-events:none;box-sizing:border-box;border:${line};border-radius:2px;left:${r.left + sx - 2}px;top:${r.top + sy - 2}px;width:${r.width + 4}px;height:${r.height + 4}px`;
+  }
+  /* the page's colours: custom properties declared on :root, html or body whose value is a colour */
+  function colourVars() {
+    const names = new Set();
+    const root = doc.documentElement;
+    const walk = rules => [...(rules || [])].forEach(r => {
+      if (r.cssRules && !r.selectorText) { walk(r.cssRules); return; }
+      if (!r.style || !/(^|,)\s*(:root|html|body)\s*(,|$)/.test(r.selectorText || '')) { return; }
+      for (let i = 0; i < r.style.length; i++) { if (r.style[i].startsWith('--')) { names.add(r.style[i]); } }
+    });
+    [...doc.styleSheets].forEach(sheet => { try { walk(sheet.cssRules); } catch { /* a stylesheet from another origin */ } });
+    for (let i = 0; i < root.style.length; i++) { if (root.style[i].startsWith('--')) { names.add(root.style[i]); } }
+    const cs = win.getComputedStyle(root);
+    return [...names].map(name => ({ name, value: cs.getPropertyValue(name).trim() }))
+      .filter(v => v.value && /^--[A-Za-z0-9_-]{1,64}$/.test(v.name) && (win.CSS?.supports?.('color', v.value) ?? false)).slice(0, MAX_VARS);
+  }
+  /* a colour as the computed style writes it, to tell which variable an element already uses */
+  function resolved(colour) {
+    const probe = doc.createElement('i');
+    probe.style.color = colour;
+    probe.style.display = 'none';
+    doc.body.appendChild(probe);
+    const out = win.getComputedStyle(probe).color;
+    probe.remove();
+    return out;
+  }
+  const px = v => { const n = parseFloat(v); return Number.isFinite(n) ? `${Math.round(n * 10) / 10}px` : v; };
+  const pair = (a, b) => (px(a) === px(b) ? px(a) : `${px(a)} ${px(b)}`);
+  function describe(el) {
+    const cs = win.getComputedStyle(el), vars = colourVars();
+    const byColour = new Map(vars.map(v => [resolved(v.value), `var(${v.name})`]));
+    const colour = c => (/^rgba\(0, 0, 0, 0\)$|^transparent$/.test(c) ? 'transparent' : byColour.get(c) || c);
+    const flex = /flex|grid/.test(cs.display);
+    const values = {
+      'font-size': px(cs.fontSize), 'font-weight': String(cs.fontWeight), color: colour(cs.color), 'background-color': colour(cs.backgroundColor),
+      'margin-top': px(cs.marginTop), 'margin-bottom': px(cs.marginBottom),
+      'padding-block': pair(cs.paddingTop, cs.paddingBottom), 'padding-inline': pair(cs.paddingLeft, cs.paddingRight),
+      gap: flex ? px(cs.rowGap === 'normal' ? '0px' : cs.rowGap) : null, width: cs.display === 'inline' ? null : px(cs.width), 'text-align': cs.textAlign,
+    };
+    Object.keys(values).forEach(k => { if (!Object.hasOwn(STYLE_PROPS, k)) { delete values[k]; } });
+    return { sel: selectorOf(el), text: wordsOf(el), tag: el.localName, values, vars, flex, move: currentMove(el) };
+  }
+  /* the translate a style already put on the element, so a drag continues from it */
+  function currentMove(el) {
+    const m = String(el.style.getPropertyValue('translate') || '').match(/^(-?\d+)px(?:\s+(-?\d+)px)?$/);
+    return m ? { dx: +m[1], dy: +(m[2] || 0) } : { dx: 0, dy: 0 };
+  }
 
   function editKeys(e) {
     if (e.key === 'Enter') { e.preventDefault(); finishEdit(true); }
@@ -350,7 +523,7 @@ export function createAgent({ win, doc, parentOrigin }) {
     return false;
   }
   const inField = t => !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
-  const TOOL_KEYS = ['Space', 'KeyH', 'KeyV', 'KeyE', 'KeyC', 'KeyN', 'KeyT', 'KeyP', 'KeyA', 'KeyR', 'KeyO', 'KeyM', 'KeyF', 'Escape'];
+  const TOOL_KEYS = ['Space', 'KeyH', 'KeyV', 'KeyE', 'KeyC', 'KeyL', 'KeyN', 'KeyT', 'KeyP', 'KeyA', 'KeyR', 'KeyO', 'KeyM', 'KeyF', 'Escape'];
 
   function listen() {
     win.addEventListener('message', onMessage);

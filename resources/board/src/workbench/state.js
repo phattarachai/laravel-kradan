@@ -4,18 +4,20 @@
  *
  *   { picks: {n: [keys]}, notes: {n: text}, pins: [{type: 'pin'|'box', step: n, key, dev, crop, src, x, y, w?, h?,
  *     texts?, text, id, no, note}], edits: [{step: n, key, dev, crop, src, id, from, to}], seen: {n: true}, overall,
- *     tweaks: {n: {'*': {key: value}, <option>: {key: value}}} }
+ *     tweaks: {n: {'*': {key: value}, <option>: {key: value}}},
+ *     styles: [{step: n, key, dev, crop, src, id, at, sel, text, props?, move?}] }
  *
  * Version 2 adds `comments` (every free comment, so a step can hold more than one) and keeps `notes` as their
  * joined text. Steps are numbered from 1, as before; the board's step keys map to them through the round's steps.
  * Everything here is pure, so node tests it without a browser.
  */
 import { cleanTweaks, tweakLines } from '../board/tweaks.js';
+import { cleanStyle } from '../board/styles.js';
 
 export const ME = { id: 'me', name: 'คุณ', avatar: null };
 
 export function emptyState() {
-  return { v: 2, picks: {}, notes: {}, pins: [], edits: [], seen: {}, overall: '', comments: [], tweaks: {} };
+  return { v: 2, picks: {}, notes: {}, pins: [], edits: [], seen: {}, overall: '', comments: [], tweaks: {}, styles: [] };
 }
 
 /* an old (v1) state becomes v2: each step's note is its first comment */
@@ -23,6 +25,7 @@ export function upgrade(raw) {
   const s = { ...emptyState(), ...(raw || {}) };
   s.pins = Array.isArray(s.pins) ? s.pins : [];
   s.edits = Array.isArray(s.edits) ? s.edits : [];
+  s.styles = Array.isArray(s.styles) ? s.styles : [];
   s.seen = s.seen || {};
   s.picks = s.picks || {};
   s.notes = s.notes || {};
@@ -83,7 +86,9 @@ export function toPayload(s, map, me = ME) {
   }));
   const pins = s.pins.map(p => ({ ...base, id: p.id, step: map.keyOf(p.step), body: p.note || '', pin: map.pinOf(p), edit: null, created_at: p.at || iso(p.id), updated_at: p.upd || p.at || iso(p.id) }));
   const edits = s.edits.map(x => ({ ...base, id: x.id, step: map.keyOf(x.step), body: '', pin: { ...map.pinOf({ ...x, x: 0, y: 0, text: '' }), box: null }, edit: { from: x.from, to: x.to }, created_at: x.at || iso(x.id), updated_at: x.at || iso(x.id) }));
-  const comments = [...free, ...pins, ...edits].filter(c => c.step).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
+  const styles = s.styles.map(x => ({ ...base, id: x.id, step: map.keyOf(x.step), body: '', pin: { ...map.pinOf({ ...x, x: 0, y: 0, text: '' }), box: null }, edit: null,
+    style: cleanStyle(x), created_at: x.at || iso(x.id), updated_at: x.at || iso(x.id) })).filter(c => c.style);
+  const comments = [...free, ...pins, ...edits, ...styles].filter(c => c.step).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
   return { picks, comments };
 }
 
@@ -104,16 +109,21 @@ export function setPick(s, map, key, { options = [], seen = false, tweaks }, me 
 }
 
 export function nextId(s, now = Date.now()) {
-  const ids = [...s.comments, ...s.pins, ...s.edits].map(x => +x.id || 0);
+  const ids = [...s.comments, ...s.pins, ...s.edits, ...(s.styles || [])].map(x => +x.id || 0);
   return Math.max(now, ...ids.map(x => x + 1));
 }
 
-/* a comment: a free one, a pin or box (pin set), an edit (edit set), a reply (parent_id) or an item reply (item_id) */
+/* a comment: a free one, a pin or box (pin set), an edit (edit set), a restyle or a move (style set), a reply
+   (parent_id) or an item reply (item_id) */
 export function addComment(s, map, body, me = ME, now = Date.now()) {
   const n = map.nOf(body.step);
   if (!n) { throw Object.assign(new Error('unknown step'), { status: 422 }); }
   const id = nextId(s, now), at = new Date(now).toISOString();
-  if (body.edit) {
+  if (body.style) {
+    const style = cleanStyle(body.style), p = body.pin || {};
+    if (!style) { throw Object.assign(new Error('nothing to restyle'), { status: 422 }); }
+    s.styles.push({ step: n, key: p.option || '', dev: p.device, crop: p.src === 'crop', src: map.absOf(p.src, n, p.option), id, at, ...style });
+  } else if (body.edit) {
     const p = body.pin || {};
     const x = { step: n, key: p.option || '', dev: p.device, crop: p.src === 'crop', src: map.absOf(p.src, n, p.option), id, at, from: body.edit.from, to: body.edit.to };
     s.edits.push(x);
@@ -141,15 +151,17 @@ export function deleteComment(s, id) {
   s.comments = s.comments.filter(c => c.id !== id && c.parent !== id);
   s.pins = s.pins.filter(p => p.id !== id);
   s.edits = s.edits.filter(x => x.id !== id);
+  s.styles = (s.styles || []).filter(x => x.id !== id);
   syncNotes(s);
   return null;
 }
 
-/* answered: a pick, a note, a pin, an edit, a changed tweak, or ข้าม / อ่านแล้ว (the old workbench's rule) */
+/* answered: a pick, a note, a pin, an edit, a restyle or a move, a changed tweak, or ข้าม / อ่านแล้ว (the old
+   workbench's rule) */
 export function answered(s, n, step = null) {
   const tweaked = step ? tweakLines(step.tweaks || [], s.tweaks?.[n], optionKeys(step)).length > 0 : !!tweaksOf(s, n);
   return picksOf(s, n).length > 0 || s.comments.some(c => c.step === n && !c.parent) || s.pins.some(p => p.step === n)
-    || s.edits.some(x => x.step === n) || !!s.seen[n] || tweaked;
+    || s.edits.some(x => x.step === n) || (s.styles || []).some(x => x.step === n) || !!s.seen[n] || tweaked;
 }
 
 /* review.json for inbox.py, in the old workbench's shape */
@@ -158,7 +170,8 @@ export function reviewJson(s, { slug, page, title, steps, missing, text, sent })
     slug, page, title, sent, savedAt: new Date().toISOString(), text,
     steps: steps.map((st, i) => ({
       n: i + 1, group: st.group, title: st.title, options: (st.options || []).map(o => o.key), picks: picksOf(s, i + 1),
-      note: s.notes[i + 1] || '', pins: s.pins.filter(p => p.step === i + 1), edits: s.edits.filter(x => x.step === i + 1), seen: !!s.seen[i + 1],
+      note: s.notes[i + 1] || '', pins: s.pins.filter(p => p.step === i + 1), edits: s.edits.filter(x => x.step === i + 1),
+      styles: (s.styles || []).filter(x => x.step === i + 1), seen: !!s.seen[i + 1],
       tweaks: tweakLines(st.tweaks || [], s.tweaks?.[i + 1], optionKeys(st)).map(({ option, key, label, value, text }) => ({ option, key, label, value, text })),
     })),
     missing, overall: s.overall || '',
@@ -175,6 +188,7 @@ export function fromReviewJson(rv) {
     if (x.seen) { s.seen[x.n] = true; }
     s.pins.push(...(x.pins || []));
     s.edits.push(...(x.edits || []));
+    s.styles.push(...(Array.isArray(x.styles) ? x.styles : []));
     (Array.isArray(x.tweaks) ? x.tweaks : []).forEach(tw => {
       const scope = tw.option || '*';
       s.tweaks[x.n] = { ...s.tweaks[x.n], [scope]: { ...s.tweaks[x.n]?.[scope], [tw.key]: tw.value } };

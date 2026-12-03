@@ -16,6 +16,7 @@ import { PANEL_TABS, tabOf, tabKey, panelCounts } from './panel-tabs.js';
 import { createKeep, answersKey } from './keep.js';
 import { createPresenter, printDeck } from '../present.js';
 import { openShares, shareItems } from './shares.js';
+import { STYLE_PROPS, styleMark, styleValue, styleWords } from './styles.js';
 import { ALL, cleanTweaks, effectiveTweaks, parseTweaks, tweakLines, tweakPlan, tweakText, tweakValue, withQuery } from './tweaks.js';
 
 const DEV = {
@@ -28,8 +29,8 @@ const DEV = {
 };
 const DEV_ORDER = ['desktop', 'laptop', 'tablet', 'phone'];
 /* toolbar A (owner's pick, item 11): look, then mark the screens, then add to the board */
-const TOOLS = ['hand', 'use', 'pin', 'edit', ...DRAW_TOOLS];
-const TOOL_KEYS = { hand: 'H', use: 'V', pin: 'C', edit: 'E', note: 'N', text: 'T', pen: 'P', arrow: 'A', rect: 'R', ellipse: 'O' };
+const TOOLS = ['hand', 'use', 'pin', 'edit', 'style', ...DRAW_TOOLS];
+const TOOL_KEYS = { hand: 'H', use: 'V', pin: 'C', edit: 'E', style: 'L', note: 'N', text: 'T', pen: 'P', arrow: 'A', rect: 'R', ellipse: 'O' };
 const VIEW_TOOLS = ['hand', 'use'];
 const devName = d => (d === 'custom' ? t('width') : t(`dev_${d}`));
 
@@ -64,6 +65,7 @@ const IC = {
   ellipse: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
   edit: '<path d="M4 7V5h11v2M9.5 5v14M7 19h5"/><path d="M15 15l4-4 2 2-4 4h-2z"/>',
   pin: '<path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',
+  style: '<rect x="4" y="4" width="10" height="10" rx="1.5" stroke-dasharray="2.4 2"/><rect x="10" y="10" width="10" height="10" rx="1.5"/>',
   present: '<path d="M8 5.5v13l11-6.5z"/>',
   pdf: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
@@ -163,7 +165,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const tweaked = p => { const st = STEPS.find(x => x.key === p.step); return !!st?.tweaks?.length && tweakLines(st.tweaks, p.tweaks, optionKeys(st)).length > 0; };
   /* comment threads of a step; replies to an item (item_id) belong to that item */
   const threads = key => COMMENTS.filter(c => c.step === key && !c.item_id);
-  const pinned = key => threads(key).filter(c => c.pin && !c.edit);
+  const pinned = key => threads(key).filter(c => c.pin && !c.edit && !c.style);
   const edits = key => threads(key).filter(c => c.edit);
   const pinNo = c => pinned(c.step).indexOf(c) + 1;
   function pickLabel(st, keys) { return keys.length > 1 && keys.length === st.options.length ? t('all') : keys.join(' + '); }
@@ -332,6 +334,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       if (r?.rect) { recrop(f, r.rect); } else if (r || f.cell.shot.whole) { f.cell.shot.whole = true; wholePage(f); }
     }
     applyEdits(f);
+    applyStyles(f);
+    if (styling?.f === f) { bridge.tell(f.ifr.contentWindow, 'style-mark', { sel: styling.sel, text: styling.text }); }
   }
   /* a page with no steps shows whole, at its own height */
   /* a page without steps opens fitted to its width, like a document, unless the URL asks for a zoom */
@@ -363,6 +367,13 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const frameSrc = f => (f.crop ? 'crop' : f.cell.shot.raw);
   const frameEdits = f => edits(step().key).filter(c => c.pin?.option === (f.opt.key || null) && c.pin?.src === frameSrc(f)).map(c => ({ from: c.edit.from, to: c.edit.to }));
   function applyEdits(f) { bridge.ask(f.ifr.contentWindow, 'apply-edits', { edits: frameEdits(f) }); }
+  /* จัดวาง: this viewer's restyles and moves in one frame (each person sees their own, like tweaks); `extra` is a drag
+     on its way, shown on top until it is saved */
+  const styleOf = c => (c.style && !c.parent_id && !c.item_id && isMe(c.user) && c.step === step().key);
+  const onThisFrame = (c, f) => (c.pin?.option || null) === (f.opt.key || null) && c.pin?.device === f.cell.dev && c.pin?.src === frameSrc(f);
+  const frameStyles = f => COMMENTS.filter(c => styleOf(c) && onThisFrame(c, f))
+    .map(c => ({ sel: c.style.sel, text: c.style.text, props: Object.fromEntries(Object.entries(c.style.props || {}).map(([p, v]) => [p, v.to])), move: c.style.move || null }));
+  function applyStyles(f, extra = null) { bridge.ask(f.ifr.contentWindow, 'apply-styles', { styles: extra ? [...frameStyles(f), extra] : frameStyles(f) }); }
   /* a step's tweaks in one frame: what this viewer set, for the frame's option. A query tweak changes the frame's URL,
      which reloads it; the agent's ready then applies the rest again. A step without tweaks sends nothing */
   const tweakPlanOf = f => { const st = step(); return st?.tweaks?.length ? tweakPlan(st.tweaks, myTweaks(st.key), f.opt.key || '') : null; };
@@ -618,7 +629,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const entries = [...threads(key).map(c => ({ at: c.created_at, html: commentHtml(c, true) })),
       ...notes.map(it => ({ at: it.created_at, html: items.threadEntry(it, COMMENTS, commentHtml, composer) }))]
       .sort((a, b) => String(a.at).localeCompare(String(b.at)));
-    $('#panel').innerHTML = `
+    $('#panel').innerHTML = `${stylerHtml()}
       ${st.group ? `<div class="k-kicker">${esc(st.group)}</div>` : ''}
       <h2>${esc(st.title)}</h2>
       ${looked.upd.has(n) ? `<div class="k-sub k-upd">${isNew(st) ? t('new_since') : t('updated_since')}</div>` : ''}
@@ -707,6 +718,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (!p) { return ''; }
     const dev = p.src === 'crop' ? '' : devName(p.device);
     if (c.edit) { return `<div class="k-at"><span class="k-pnum edit">✎</span>${esc([p.option, dev].filter(Boolean).join(' '))} ${esc(editLine(c.edit))}</div>`; }
+    if (c.style) { return `<div class="k-at"><span class="k-pnum edit">${styleMark(c.style)}</span>${esc([p.option, dev, c.style.text ? `“${c.style.text}”` : ''].filter(Boolean).join(' '))} ${esc(styleWords(c.style, t('style_moved')))}</div>`; }
     return `<div class="k-at" data-pinref="${c.id}"><span class="k-pnum ${p.box ? 'box' : ''}">${pinNo(c)}</span>${esc([p.option, dev, p.text ? `“${p.text}”` : ''].filter(Boolean).join(' '))}</div>`;
   }
   /* in the pin's popover (pop) the reply box is always open, and editing happens in the panel */
@@ -714,7 +726,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const mine = c.mine ?? isMe(c.user);
     /* small actions are icons with a tooltip (owner, 2026-10-28) */
     const act = (attr, k, label) => `<button ${attr}="${c.id}" data-tip="${esc(label)}" aria-label="${esc(label)}">${svg(k)}</button>`;
-    const acts = CAN_WRITE() ? [top && !pop && caps.multiUser ? act('data-reply', 'reply', t('reply')) : '', mine && !c.edit && !pop ? act('data-cedit', 'pencil', t('edit')) : '', mine ? act('data-cdel', 'trash', t('delete')) : ''].join('') : '';
+    const acts = CAN_WRITE() ? [top && !pop && caps.multiUser ? act('data-reply', 'reply', t('reply')) : '', mine && !c.edit && !c.style && !pop ? act('data-cedit', 'pencil', t('edit')) : '', mine && typeof c.id === 'number' ? act('data-cdel', 'trash', t('delete')) : ''].join('') : '';
     const edited = c.updated_at && c.created_at && Date.parse(c.updated_at) - Date.parse(c.created_at) > 1000 ? ` · ${t('edited')}` : '';
     return `<div class="k-cm" ${pop ? '' : `id="c-${c.id}"`} data-cid="${c.id}">${avatar(c.user, { tip: c.user.name })}<div class="h"><b>${esc(c.user.name)}</b><span data-tip="${esc(shortDate(c.created_at, true))}">${esc(when(c.created_at))}${edited}</span>${acts ? `<span class="acts">${acts}</span>` : ''}</div>
       ${where(c)}${c.body ? `<div class="b">${esc(c.body)}</div>` : ''}
@@ -741,6 +753,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   function renderCanvas() {
     closePop();
     closeThread();
+    styling = null;
+    hovered = null;
     const st = step();
     const cv = $('#canvas');
     bridge.clear();
@@ -805,7 +819,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const sep = '<span class="k-tsep"></span>';
     if (!CAN_WRITE()) { return VIEW_TOOLS.map(btn).join(''); }
     const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
-    return [VIEW_TOOLS, ['pin', 'edit'], DRAW_TOOLS].map(g => g.map(btn).join('')).join(sep)
+    return [VIEW_TOOLS, ['pin', 'edit', 'style'], DRAW_TOOLS].map(g => g.map(btn).join('')).join(sep)
       + `${sep}<button class="k-ib k-colorb" data-act="colors" data-tip="${esc(t('colour'))}"><span class="k-dot" id="colordot"></span></button>`
       + `${sep}<button class="k-ib" data-act="undo" data-tip="${esc(t('undo'))} (${mod}Z)" aria-label="${esc(t('undo'))}" disabled>${svg('undo')}</button><button class="k-ib" data-act="redo" data-tip="${esc(t('redo'))} (${mod}⇧Z)" aria-label="${esc(t('redo'))}" disabled>${svg('redo')}</button>`;
   }
@@ -1079,6 +1093,181 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     frames.forEach(applyEdits);
   }
 
+  /* ---------- จัดวาง: restyle or nudge one element of a frame; kept as comments with a style (styles.js) ---------- */
+  let styling = null, hovered = null, stylePending = 0, styleQ = Promise.resolve(), styleTemp = 0;
+  const NUM_STEP = { 'font-size': 1, width: 8 };
+  const SAFE_VAR = /^--[A-Za-z0-9_-]{1,64}$/, SAFE_COLOUR = /^[#A-Za-z0-9 (),.%/-]{1,64}$/;
+  const anchorOf = (f, sel) => ({ option: f.opt.key || null, device: f.cell.dev, src: frameSrc(f), sel });
+  const styleKind = st => (st?.move ? 'move' : 'props');
+  const sameAnchor = (c, a, kind) => styleOf(c) && (c.pin?.option || null) === a.option && c.pin?.device === a.device && c.pin?.src === a.src && c.style.sel === a.sel && styleKind(c.style) === kind;
+  const myStyle = (a, kind) => COMMENTS.find(c => sameAnchor(c, a, kind))?.style || null;
+  /* what the agent says about an element, taken as data: only known properties, short text, colours that can't
+     carry anything but a colour into the swatch's style attribute */
+  function fromAgent(f, r) {
+    const text = v => (typeof v === 'string' ? v.slice(0, 120) : null);
+    const values = Object.fromEntries(Object.keys(STYLE_PROPS).map(p => [p, text(r.values?.[p])]));
+    const vars = (Array.isArray(r.vars) ? r.vars : []).filter(v => SAFE_VAR.test(v?.name) && typeof v.value === 'string' && SAFE_COLOUR.test(v.value) && !/url\s*\(/i.test(v.value)).slice(0, 32);
+    const move = { dx: Math.round(+r.move?.dx || 0), dy: Math.round(+r.move?.dy || 0) };
+    return { f, sel: String(r.sel).slice(0, 500), text: text(r.text) || '', tag: String(r.tag || '').slice(0, 20), values, vars, flex: !!r.flex, move };
+  }
+  function unselectStyle() {
+    if (styling) { bridge.tell(styling.f.ifr.contentWindow, 'style-mark', {}); }
+    if (hovered) { bridge.tell(hovered.ifr.contentWindow, 'style-hover', {}); }
+    styling = hovered = null;
+  }
+  function selectStyle(s) {
+    styling = s;
+    if (!ui.panel) { ui.panel = true; $('#app').classList.remove('nopanel'); writeUrl(); }
+    renderStyler();
+  }
+  /* a press on a frame selects what is under it; a drag moves it by whole steps of the grid (4px, 8px with Shift),
+     as a translate, so nothing around it reflows */
+  async function styleDown(f, e) {
+    if (!CAN_WRITE()) { return; }
+    const p = framePoint(f, e), sx = e.clientX, sy = e.clientY;
+    const keep = styling?.f === f ? { sel: styling.sel, text: styling.text } : null;
+    if (styling && styling.f !== f) { bridge.tell(styling.f.ifr.contentWindow, 'style-mark', {}); }
+    let picked = null, dragging = false, to = null;
+    const layer = $('.pinlayer', f.fig);
+    const move = ev => {
+      if (!picked || (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4)) { return; }
+      dragging = true;
+      layer.classList.add('moving');
+      const g = ev.shiftKey ? 8 : 4, snap = n => Math.round(n / g) * g;
+      to = { dx: snap(picked.move.dx + (ev.clientX - sx) / view.z), dy: snap(picked.move.dy + (ev.clientY - sy) / view.z) };
+      applyStyles(f, { sel: picked.sel, text: picked.text, move: to });
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      layer.classList.remove('moving');
+      if (dragging && picked && to) { setMove(to.dx, to.dy); }
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    const r = await bridge.ask(f.ifr.contentWindow, 'style-pick', { ...docPoint(f, p.x, p.y), keep });
+    if (!r?.sel) { styling = null; renderStyler(); return; }
+    picked = fromAgent(f, r);
+    selectStyle(picked);
+  }
+  async function styleUp() {
+    if (!styling) { return; }
+    const r = await bridge.ask(styling.f.ifr.contentWindow, 'style-pick', { sel: styling.sel, text: styling.text, up: true });
+    if (r?.sel) { selectStyle(fromAgent(styling.f, r)); }
+  }
+  let hoverRaf = 0;
+  function styleHover(f, e) {
+    cancelAnimationFrame(hoverRaf);
+    hoverRaf = requestAnimationFrame(() => {
+      if (hovered && hovered !== f) { bridge.tell(hovered.ifr.contentWindow, 'style-hover', {}); }
+      hovered = f;
+      if (f) { const p = framePoint(f, e); bridge.tell(f.ifr.contentWindow, 'style-hover', docPoint(f, p.x, p.y)); }
+    });
+  }
+
+  /* one property of the selected element: kept with the value it had before anyone changed it, gone when it is back */
+  function setStyle(prop, value) {
+    if (!styling || !CAN_WRITE() || (value !== null && styleValue(prop, value) === null)) { return; }
+    const a = anchorOf(styling.f, styling.sel), props = structuredClone(myStyle(a, 'props')?.props || {});
+    const from = props[prop]?.from ?? styling.values[prop] ?? '';
+    if (value === null || value === from) { delete props[prop]; } else { props[prop] = { from, to: value }; }
+    styling.values[prop] = value === null ? from : value;
+    writeStyle(a, 'props', Object.keys(props).length ? { sel: a.sel, text: styling.text, props } : null);
+  }
+  function setMove(dx, dy) {
+    if (!styling || !CAN_WRITE()) { return; }
+    const a = anchorOf(styling.f, styling.sel);
+    styling.move = { dx, dy };
+    writeStyle(a, 'move', dx || dy ? { sel: a.sel, text: styling.text, move: { dx, dy } } : null);
+  }
+  function bump(prop, d) {
+    const n = parseFloat(styling?.values[prop]) || 0, min = prop.startsWith('margin') ? -9999 : prop === 'width' ? 1 : 0;
+    setStyle(prop, `${Math.max(min, Math.round((n + d) * 100) / 100)}px`);
+  }
+  /*
+   * A record replaces the one before it (like แก้คำ): the frames and the panel change now, the server catches up in
+   * order. Each write is one step on the undo stack, whose undo writes the record as it was.
+   */
+  function writeStyle(a, kind, style, record = true) {
+    const old = COMMENTS.filter(c => sameAnchor(c, a, kind)), before = old[0] ? structuredClone(old[0].style) : null;
+    if (JSON.stringify(before) === JSON.stringify(style)) { return Promise.resolve(); }
+    const key = step().key, pin = { option: a.option, device: a.device, src: a.src, x: 0, y: 0, text: '', box: null };
+    if (!record && styling && JSON.stringify(anchorOf(styling.f, styling.sel)) === JSON.stringify(a)) { syncStyling(a, kind, style); }
+    const temp = style ? { id: `s${++styleTemp}`, step: key, user: { id: ME.id, name: ME.name, avatar: ME.avatar ?? null }, mine: true, body: '', pin, edit: null, style,
+      parent_id: null, item_id: null, created_at: new Date().toISOString(), replies: [] } : null;
+    COMMENTS = [...COMMENTS.filter(c => !old.includes(c)), ...(temp ? [temp] : [])];
+    if (record) { items.record(() => writeStyle(a, kind, before, false), () => writeStyle(a, kind, style, false)); }
+    frames.forEach(f => applyStyles(f));
+    renderSide();
+    panelSoon();
+    stylePending++;
+    styleQ = styleQ.then(async () => {
+      try {
+        for (const c of old) {
+          const id = c.real ?? c.id;
+          if (typeof id === 'number') { try { await api.deleteComment(id); } catch { /* already gone */ } }
+        }
+        if (!temp) { return; }
+        const res = await api.comment(B.slug, R.number, { step: key, body: '', pin, style });
+        const c = res?.comment ?? res;
+        if (!c?.id) { throw new Error('no comment'); }
+        temp.real = c.id;
+        COMMENTS = COMMENTS.map(x => (x === temp ? { replies: [], ...c, mine: true } : x));
+      } catch { toast(t('save_failed')); } finally { stylePending--; }
+    });
+    return styleQ;
+  }
+  /* an undo or a redo of the selected element: the panel shows the values it put back */
+  function syncStyling(a, kind, style) {
+    if (kind === 'move') { styling.move = style?.move || { dx: 0, dy: 0 }; return; }
+    const before = myStyle(a, 'props')?.props || {};
+    Object.entries(before).forEach(([p, v]) => { styling.values[p] = v.from; });
+    Object.entries(style?.props || {}).forEach(([p, v]) => { styling.values[p] = v.to; });
+  }
+  function resetStyle() {
+    if (!styling) { return; }
+    const a = anchorOf(styling.f, styling.sel), props = myStyle(a, 'props')?.props || {};
+    Object.entries(props).forEach(([p, v]) => { styling.values[p] = v.from; });
+    writeStyle(a, 'props', null);
+    setMove(0, 0);
+  }
+
+  function stylerHtml() {
+    if (ui.tool !== 'style' || !CAN_WRITE() || step()?.form) { return ''; }
+    if (!styling) { return `<section class="k-tweaks k-styler" data-styler><div class="k-twh">${esc(t('tool_style'))}</div><div class="k-twnote">${esc(t('style_hint'))}</div></section>`; }
+    const s = styling, a = anchorOf(s.f, s.sel), own = myStyle(a, 'props')?.props || {};
+    const label = p => t(`st_${p.replace(/-/g, '_')}`);
+    const reset = (attr, on) => `<button class="k-twreset" ${attr} ${on ? '' : 'disabled'} data-tip="${esc(t('tweak_reset'))}" data-tip-end aria-label="${esc(t('tweak_reset'))}">${svg('undo')}</button>`;
+    const row = (p, control, shown = s.values[p]) => `<div class="k-tw" data-st="${p}"><div class="k-twl"><span class="lb">${esc(label(p))}</span><span class="v tnum">${esc(shown ?? '')}</span>${reset(`data-streset="${p}"`, p in own)}</div>${control}</div>`;
+    const num = p => { const d = NUM_STEP[p] || 4; return `<div class="k-stnum"><button data-stbump="${p}" data-d="${-d}" aria-label="−${d}">−</button><input type="number" data-stnum="${p}" value="${esc(String(parseFloat(s.values[p]) || 0))}" step="${d}" aria-label="${esc(label(p))}"><span>px</span><button data-stbump="${p}" data-d="${d}" aria-label="+${d}">+</button></div>`; };
+    const seg = (p, list) => `<div class="k-seg" role="group">${list.map(([v, l]) => `<button data-stset="${p}" data-v="${esc(v)}" aria-pressed="${s.values[p] === v}">${esc(l)}</button>`).join('')}</div>`;
+    const swatches = p => `<div class="k-sws" role="group">${s.vars.map(v => `<button class="k-sw" data-stset="${p}" data-v="var(${esc(v.name)})" style="--c:${esc(v.value)}" aria-pressed="${s.values[p] === `var(${v.name})`}" aria-label="${esc(v.name)}" data-tip="${esc(v.name)}"></button>`).join('')}</div>`;
+    const colours = s.vars.length ? row('color', swatches('color')) + row('background-color', swatches('background-color'))
+      : `<div class="k-twnote">${esc(t('style_no_vars'))}</div>`;
+    const moved = s.move.dx || s.move.dy;
+    return `<section class="k-tweaks k-styler" data-styler>
+      <div class="k-sth"><span class="k-twh">${esc(t('tool_style'))}</span><code class="k-stag">${esc(s.tag)}</code><span class="t">${esc(s.text ? `“${s.text}”` : '')}</span>
+        <button class="k-twreset" data-stup data-tip="${esc(t('style_up'))}" data-tip-end aria-label="${esc(t('style_up'))}">${svg('up', '<path d="M12 19V5M6 11l6-6 6 6"/>')}</button>
+        <button class="k-twreset" data-stclose data-tip="${esc(t('style_close'))}" data-tip-end aria-label="${esc(t('style_close'))}">${svg('x', '<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>
+      ${row('font-size', num('font-size'))}
+      ${row('font-weight', seg('font-weight', ['300', '400', '500', '600', '700'].map(v => [v, v])))}
+      ${colours}
+      ${row('margin-top', num('margin-top'))}${row('margin-bottom', num('margin-bottom'))}
+      ${row('padding-block', num('padding-block'))}${row('padding-inline', num('padding-inline'))}
+      ${s.flex ? row('gap', num('gap')) : ''}
+      ${s.values.width !== null ? row('width', num('width')) : ''}
+      ${row('text-align', seg('text-align', [['left', t('align_left')], ['center', t('align_center')], ['right', t('align_right')]]))}
+      <div class="k-tw"><div class="k-twl"><span class="lb">${esc(t('st_move'))}</span><span class="v tnum">${esc(moved ? styleWords({ sel: 'x', move: s.move }, t('style_moved')) : t('style_drag'))}</span>${reset('data-stmove', moved)}</div></div>
+    </section>`;
+  }
+  function renderStyler() {
+    const panel = $('#panel'), el = $('#panel [data-styler]'), html = stylerHtml();
+    if (!panel) { return; }
+    if (el && !html) { el.remove(); return; }
+    if (el) { el.outerHTML = html; return; }
+    if (html) { panel.insertAdjacentHTML('afterbegin', html); }
+  }
+
   /* ---------- writes ---------- */
   /* tweaks left out stay as they are; {} clears them */
   async function setPicks(keys, seen = false, st = step(), tweaks = undefined) {
@@ -1147,7 +1336,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   async function removeComment(id, refresh = true) {
     try { await api.deleteComment(id); } catch { toast(t('save_failed')); return; }
     COMMENTS = COMMENTS.filter(c => c.id !== id).map(c => ({ ...c, replies: (c.replies || []).filter(r => r.id !== id) }));
-    if (refresh) { renderSide(); renderPanel(); renderPins(); frames.forEach(applyEdits); }
+    if (refresh) { renderSide(); renderPanel(); renderPins(); frames.forEach(applyEdits); frames.forEach(f => applyStyles(f)); }
   }
   async function patchComment(id, text) {
     try {
@@ -1169,11 +1358,13 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     /* my own write comes back in the store's order and shape; only a real change re-renders */
     const changed = answersKey(fresh) !== answersKey({ picks: PICKS, comments: COMMENTS, items: items.all().filter(x => !x.pending && !x.draft) });
     B = { ...B, status: fresh.status, decided_at: fresh.decided_at, decided_by: fresh.decided_by, picks_locked: fresh.picks_locked, uploads: fresh.uploads ?? B.uploads };
-    if (!changed) { return; }
+    /* a restyle still on its way would vanish and come back: the next refresh brings it */
+    if (!changed || stylePending > 0) { return; }
     items.merge(fresh.items || []);
     PICKS = fresh.picks || [];
     COMMENTS = fresh.comments || [];
     renderPins();
+    frames.forEach(f => applyStyles(f));
     refreshPicks();
   }
   /* a box being typed in is never rebuilt under the caret (T192): the panel catches up once typing stops. A blur that a
@@ -1358,7 +1549,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
         const ans = (s.options || []).map(o => [o.key, ps.filter(x => x.options.includes(o.key)).map(x => x.user.name)]).filter(([, n]) => n.length).map(([k, n]) => (caps.multiUser ? `${k}: ${n.join(', ')}` : k)).join(caps.multiUser ? ' · ' : ' + ');
         const cms = (p.comments || []).filter(c => c.step === s.key);
         const head = s.group && s.group !== r.steps[i - 1]?.group ? `<div class="grp">${esc(s.group)}</div>` : '';
-        return `${head}<a class="q" href="${roundUrl(r, i + 1)}"><span class="tnum">${i + 1}.</span><span class="t">${esc(s.title)}</span>${ans ? `<span class="a">→ ${esc(ans)}</span>` : ''}</a>${cms.length ? `<div class="d">${cms.map(c => `${caps.multiUser ? `${esc(c.user.name)}: ` : ''}${esc(c.edit ? editLine(c.edit) : c.body)}`).join('<br>')}</div>` : ''}`;
+        return `${head}<a class="q" href="${roundUrl(r, i + 1)}"><span class="tnum">${i + 1}.</span><span class="t">${esc(s.title)}</span>${ans ? `<span class="a">→ ${esc(ans)}</span>` : ''}</a>${cms.length ? `<div class="d">${cms.map(c => `${caps.multiUser ? `${esc(c.user.name)}: ` : ''}${esc(c.edit ? editLine(c.edit) : c.style ? `${styleMark(c.style)} ${c.style.text ? `“${c.style.text}” ` : ''}${styleWords(c.style, t('style_moved'))}` : c.body)}`).join('<br>')}</div>` : ''}`;
       }).join('');
       return `<section id="round-${r.number}" class="${r.number === R.number ? 'cur' : ''}"><div class="rh"><b>${esc(r.title)}</b><span>${esc([shortDate(r.pushed_at), t('answered_people', { n: people.size })].join(' · '))}</span><a href="${roundUrl(r)}">${t('open_round')}</a></div>${body}</section>`;
     }));
@@ -1444,6 +1635,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const cv = $('#canvas');
     TOOLS.forEach(k => cv.classList.toggle(`tool-${k}`, k === tool));
     if (tool !== 'edit') { endEdit(true); }
+    if (tool !== 'style') { unselectStyle(); }
+    renderStyler();
     $$('#tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
     if (tool !== 'pin') { closePop(false); }
     if (!VIEW_TOOLS.includes(tool)) { items?.deselect(); }
@@ -1527,6 +1720,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (d.twset !== undefined) { saveTweak(d.twset, d.v); return; }
     if (d.twreset !== undefined) { saveTweak(d.twreset, undefined, true); return; }
     if (d.twscope !== undefined) { tweakScope = d.v; renderTweaks(); return; }
+    if (d.stbump) { bump(d.stbump, +d.d); return; }
+    if (d.stset) { setStyle(d.stset, d.v); return; }
+    if (d.streset) { setStyle(d.streset, null); return; }
+    if (d.stmove !== undefined) { setMove(0, 0); return; }
+    if (d.stup !== undefined) { styleUp(); return; }
+    if (d.stclose !== undefined) { unselectStyle(); renderStyler(); return; }
     if (d.pickall !== undefined) { setPicks(step().options.map(o => o.key)); return; }
     if (d.pickclear !== undefined) { setPicks([]); return; }
     if (d.reply) { openReply(d.reply); return; }
@@ -1579,6 +1778,14 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (e.code === 'Space') { e.preventDefault(); spacePan(true); return; }
     if (DECK && e.code === 'KeyF' && !e.metaKey && !e.ctrlKey && !e.altKey) { present(); return; }
     if (!e.metaKey && !e.ctrlKey && !e.altKey && toolKey(e.code)) { return; }
+    /* จัดวาง: the arrows nudge the selected element by the grid, Esc lets it go */
+    if (ui.tool === 'style' && styling && !e.metaKey && !e.ctrlKey && !e.altKey && /^Arrow/.test(e.key)) {
+      e.preventDefault();
+      const g = e.shiftKey ? 8 : 4, d = { ArrowLeft: [-g, 0], ArrowRight: [g, 0], ArrowUp: [0, -g], ArrowDown: [0, g] }[e.key];
+      setMove(styling.move.dx + d[0], styling.move.dy + d[1]);
+      return;
+    }
+    if (ui.tool === 'style' && styling && e.key === 'Escape') { unselectStyle(); renderStyler(); return; }
     if (e.key === 'ArrowRight') { go(ui.step + 1); }
     if (e.key === 'ArrowLeft') { go(ui.step - 1); }
     if (e.shiftKey && e.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); }
@@ -1589,6 +1796,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   document.addEventListener('change', e => {
     if (e.target.name === 'pick') { togglePick(e.target.value); }
     if (e.target.name === 'seen') { setPicks([], e.target.checked); }
+    const sn = e.target.dataset?.stnum;
+    if (sn && e.target.value !== '') { setStyle(sn, `${Math.round(+e.target.value * 100) / 100}px`); }
     const tw = e.target.dataset?.twin;
     if (tw) { saveTweak(tw, e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' ? +e.target.value : e.target.value); }
   });
@@ -1650,6 +1859,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (e.target.closest('#form')) { return; }
     if (items.pointerDown(e)) { return; }
     const cv = $('#canvas');
+    const styleLayer = ui.tool === 'style' && e.button === 0 && !cv.classList.contains('spacepan') ? e.target.closest('.pinlayer') : null;
+    const styleFrame = styleLayer && frames.find(x => x.fig.contains(styleLayer));
+    if (styleFrame) { e.preventDefault(); styleDown(styleFrame, e); return; }
     const h = e.target.closest('.handle');
     if (h) {
       e.preventDefault();
@@ -1681,6 +1893,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const up = () => { cv.classList.remove('dragging'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
+  });
+  document.addEventListener('pointermove', e => {
+    if (ui.tool !== 'style' || e.buttons) { return; }
+    const layer = e.target.closest?.('.pinlayer');
+    const f = layer ? frames.find(x => x.fig.contains(layer)) : null;
+    if (f || hovered) { styleHover(f, e); }
   });
   addEventListener('resize', () => (ui.zoom === 'fit' ? fit() : applyView()));
   document.addEventListener('dblclick', e => {

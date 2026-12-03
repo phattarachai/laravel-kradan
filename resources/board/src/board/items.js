@@ -731,5 +731,7 @@ export function createItems(ctx) {
     forStep, all: () => ITEMS, busy: () => editing !== null || dragging !== null || drawing !== null,
     deselect: () => { selected = null; $('.k-ibar')?.remove(); markRows(); },
     undo: () => undoRedo('undo'), redo: () => undoRedo('redo'), canUndo: () => history().canUndo(), canRedo: () => history().canRedo(),
+    /* a write the board makes itself (จัดวาง) on the same stack; not while undo or redo is writing */
+    record: (undo, redo) => { if (!history().applying) { history().record.fn(undo, redo); } },
   };
 }
