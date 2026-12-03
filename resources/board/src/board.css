@@ -327,6 +327,8 @@ figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none
 .k-pnum { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--pin); color: #fff; font-size: 10px; font-weight: 600; margin-right: 6px; vertical-align: 1px; }
 .k-pnum.box { border-radius: 4px; }
 .k-pnum.edit { background: #6b7280; }
+/* the slide counter of present mode shares the name with a pin's number: it stays plain text */
+.k-pbar .k-pnum { display: inline-block; width: auto; height: auto; min-width: 56px; border-radius: 0; background: none; color: inherit; font-size: inherit; font-weight: inherit; margin: 0; vertical-align: baseline; }
 .k-compose { display: flex; gap: 6px; align-items: flex-end; border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 6px 10px; }
 .k-compose:focus-within { border-color: #b8bdc5; }
 .k-compose textarea { flex: 1; max-height: 50vh; overflow: auto; border: 0; outline: 0; resize: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 2px 0; min-height: 24px; background: transparent; }
@@ -605,3 +607,37 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
 .k-share .w { flex: 1; }
 .k-share .u { color: var(--mute); font-size: 12px; }
 .k-share.off { color: var(--faint); }
+
+/* ---------- present for any review page (show.js): one option full screen, the question on top, keys below ---------- */
+.k-show { background: #15171c; color: #f3f4f6; }
+.k-showscroll { position: absolute; inset: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 120px 48px 96px; box-sizing: border-box; }
+.k-showstage { position: relative; flex: none; margin: auto 0; }
+.k-showclip { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; background: #fff; border-radius: 6px; box-shadow: 0 24px 64px rgba(0, 0, 0, .5); }
+.k-showclip iframe { position: absolute; left: 0; top: 0; border: 0; background: #fff; pointer-events: none; }
+.k-showhead { position: absolute; left: 0; right: 0; top: 0; z-index: 2; display: flex; align-items: flex-start; gap: 24px; padding: 20px 32px 28px;
+  background: linear-gradient(#15171c 72%, rgba(21, 23, 28, 0)); }
+.k-showq { min-width: 0; flex: 1; }
+.k-showq .n { font-size: 13px; color: #9ca3af; font-variant-numeric: tabular-nums; }
+.k-showq h2 { margin: 2px 0 0; font-size: 22px; line-height: 1.3; font-weight: 600; }
+.k-showopt { margin-top: 6px; font-size: 15px; color: #e5e7eb; }
+.k-showopt b { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; margin-right: 4px; border-radius: 6px; background: #fff; color: #111; font-size: 13px; }
+.k-showopt .tr { display: block; margin-top: 2px; color: #9ca3af; font-size: 13px; }
+.k-showside { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; flex: none; }
+.k-showopts { display: flex; gap: 6px; }
+.k-showopts button { position: relative; min-width: 36px; height: 36px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .2); background: none; color: #d1d5db; font: 600 14px/1 system-ui, sans-serif; cursor: pointer; }
+.k-showopts button[aria-current="true"] { background: #fff; color: #111; border-color: #fff; }
+.k-showopts button.picked::after { content: '✓'; position: absolute; right: -6px; top: -6px; width: 16px; height: 16px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 10px; display: grid; place-items: center; }
+.k-showpick { border: 1px solid rgba(255, 255, 255, .25); background: none; color: #d1d5db; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.k-showpick.on { background: #16a34a; border-color: #16a34a; color: #fff; }
+.k-showcard { width: min(720px, 80vw); background: #fff; color: #1d2127; border-radius: 16px; padding: 40px 44px; box-shadow: 0 24px 64px rgba(0, 0, 0, .5); }
+.k-showcard .key { display: inline-grid; place-items: center; min-width: 32px; height: 32px; border-radius: 8px; background: #1d2127; color: #fff; font-weight: 600; }
+.k-showcard h2 { margin: 14px 0 0; font-size: 26px; line-height: 1.35; }
+.k-showcard .tx { margin: 14px 0 0; font-size: 18px; line-height: 1.6; white-space: pre-line; }
+.k-showcard .tr { margin: 14px 0 0; font-size: 15px; color: #6b7280; }
+.k-shownote { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 3; width: min(560px, calc(100% - 32px)); box-sizing: border-box;
+  background: #fff; color: #1d2127; border-radius: 12px; padding: 12px; box-shadow: 0 16px 48px rgba(0, 0, 0, .45); }
+.k-shownote[hidden] { display: none; }
+.k-shownote textarea { display: block; width: 100%; box-sizing: border-box; border: 0; outline: none; resize: vertical; font: inherit; font-size: 15px; }
+.k-shownote .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.k-shownote .row span { flex: 1; font-size: 12px; color: #6b7280; }
+.k-showkeys { padding: 0 10px; font-size: 12px; color: #9ca3af; white-space: nowrap; }

@@ -215,6 +215,15 @@ the frame reloads, each person sees their own, and ⌘Z undoes it. It prints in 
 `review.json` lists them under each step's `styles` with `sel`, `text` and `props` (`{from, to}` per property)
 or `move` (`{dx, dy}`).
 
+### Present mode
+
+▶ in the top bar or `F` presents any board full screen, not only a deck: one step at a time and one option at a
+time (A → B → C), each option's screens in turn, at the device the board is set to, with the tweaks, ✎ edits and
+จัดวาง styles of the board. → Space PageDown Enter move on, ← PageUp Backspace go back, Home and End jump to the
+ends. `1`–`9` picks that option of the step (again takes the pick back) and shows it; `N` opens a note on the
+step, saved with ⌘↵ as a comment; Esc closes the note, then the show. A pick or a note made here is the same one
+the board shows. `?present=N` on the board URL opens the show at step N. A deck keeps its own presenter (below).
+
 ## Decks
 
 A deck is a page whose `<body>` has `data-k-deck`. Each `<section data-dp-step data-title="…">` is one slide on a
