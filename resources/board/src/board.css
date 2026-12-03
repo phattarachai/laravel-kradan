@@ -646,3 +646,79 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
 .k-shownote .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .k-shownote .row span { flex: 1; font-size: 12px; color: #6b7280; }
 .k-showkeys { padding: 0 10px; font-size: 12px; color: #9ca3af; white-space: nowrap; }
+
+/* ---------- a phone (≤720px, phone.js keeps the same width): the canvas fills the screen; the steps slide in from
+   the left and the panel up from the bottom, each from its button in the bar; touch targets are 40px or more ---------- */
+.k-scrim, .k-sidecopy { display: none; }
+.k-qpick { border: 1px solid var(--line); background: #fff; color: var(--mute); border-radius: .55em; padding: 0 .9em; margin-left: .6em; vertical-align: middle; font: inherit; font-weight: 500; }
+.k-qpick.on { background: var(--k-accent); border-color: var(--k-accent); color: #fff; }
+/* a tap leaves :hover on, so a tooltip would stay up */
+@media (hover: none) { [data-tip]:hover::after { display: none; } }
+@media (max-width: 720px) {
+  .k-app { --k-barh: 52px; height: 100vh; height: 100dvh; grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "canvas"; }
+  .workbench .k-app { --k-barh: 48px; }
+  .k-rsz, .k-crumb, .k-bar .k-sep, .k-bar .k-sp, #viewb, #presentb, #avs, #shareb, .k-bar .k-zoom, #rearr, #arr, #sync, #minib, #oldr,
+  .k-bar > [data-act="copy"], .k-ttl .k-round, .k-ttl .k-caret, .k-ws .k-bname, .k-hint, .k-mini, .k-canvas .handle { display: none !important; }
+  .k-bar { gap: 2px; padding: 0 4px; }
+  .k-ttl { flex: 1 1 auto; max-width: none; min-width: 0; padding: 4px 6px; }
+  .k-ib { width: 40px; height: 40px; }
+  .k-btn { min-height: 40px; }
+  .k-pager #pos { min-width: 28px; text-align: center; }
+
+  /* the drawers: steps from the left, the panel as a sheet from the bottom; the scrim closes either */
+  .k-app .k-side, .k-app.noside .k-side { display: block; position: fixed; z-index: 45; top: var(--k-barh); bottom: 0; left: 0; width: min(320px, 86vw);
+    transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility .2s; box-shadow: 0 0 40px rgba(0,0,0,.2); padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .k-app.drawer-side .k-side { transform: none; visibility: visible; }
+  .k-app .k-panel, .k-app.nopanel .k-panel { display: flex; position: fixed; z-index: 45; left: 0; right: 0; bottom: 0; max-height: calc(100dvh - var(--k-barh) - 24px);
+    border-left: 0; border-radius: 16px 16px 0 0; padding: 24px 16px calc(16px + env(safe-area-inset-bottom));
+    transform: translateY(100%); visibility: hidden; transition: transform .22s ease, visibility .22s; box-shadow: 0 -8px 40px rgba(0,0,0,.18); }
+  .k-app.drawer-panel .k-panel { transform: none; visibility: visible; }
+  .k-panel::before { content: ''; position: absolute; top: 9px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line); }
+  .k-app.drawer-side .k-scrim, .k-app.drawer-panel .k-scrim { display: block; position: fixed; z-index: 44; inset: var(--k-barh) 0 0 0; border: 0; padding: 0; background: rgba(20,22,26,.32); cursor: default; }
+  .k-sidecopy { display: block; padding: 12px 8px 4px; }
+  .k-sidecopy .k-btn { width: 100%; }
+
+  /* the canvas: one finger pans, two pinch (board.js), so the browser keeps its hands off */
+  .k-canvas { touch-action: none; }
+  .k-tools { bottom: calc(12px + env(safe-area-inset-bottom)); gap: 4px; }
+  .k-tools .k-ib { width: 44px; height: 44px; }
+  .k-tools .k-ib svg { width: 20px; height: 20px; }
+  .pinmark { width: calc(30px / var(--z, 1)); height: calc(30px / var(--z, 1)); font-size: calc(14px / var(--z, 1)); }
+  .qhead .qopt .k-optsw .key, .qhead .qopt .k-qpick { min-width: calc(40px / var(--lz, 1)); height: calc(40px / var(--lz, 1)); font-size: calc(15px / var(--lz, 1)); border-radius: calc(10px / var(--lz, 1)); }
+  .grp-h .pick { font-size: calc(15px / var(--lz, 1)); padding: calc(8px / var(--lz, 1)) calc(14px / var(--lz, 1)); }
+  .k-form { padding: 16px 12px; }
+  .k-form-in { padding: 22px 18px 24px; border-radius: 14px; }
+  .k-form h1 { font-size: 22px; }
+  .k-form .qsub { font-size: 16px; }
+  .k-form .k-ol { margin-top: 20px; }
+  .k-form .k-opt { grid-template-columns: 40px minmax(0, 1fr) 28px; gap: 12px; padding: 14px; }
+  .k-form .k-optkey { width: 40px; height: 40px; font-size: 17px; }
+  .k-form .k-optmark { margin-top: 6px; }
+  .k-form .k-opt .lb { font-size: 17px; }
+
+  /* the steps, the panel and the menus at finger size */
+  .k-side a { min-height: 44px; }
+  .k-side .pg { min-height: 40px; }
+  .k-side .hd .k-ib { width: 40px; height: 40px; }
+  .k-side .k-bfold { min-height: 40px; }
+  .k-picktools button { min-height: 40px; padding: 0 4px; }
+  .k-ptab { height: 44px; padding: 0 14px; }
+  .k-cm .acts button, .k-ia, .k-irow .acts button, .k-ibar button, .k-ibar .k-ia { width: 40px; height: 40px; }
+  [data-irm] { opacity: 1; }
+  .k-seen { padding: 12px; }
+  .k-twreset { width: 40px; height: 40px; }
+  .k-seg button { min-height: 40px; min-width: 40px; }
+  .k-sw { width: 40px; height: 40px; }
+  .k-twcolor { width: 56px; height: 40px; }
+  .k-range { height: 40px; }
+  .k-switch { width: 52px; height: 32px; }
+  .k-switch span::after { width: 28px; height: 28px; }
+  .k-switch input:checked + span::after { transform: translateX(20px); }
+  .k-stnum button, .k-stnum input { height: 40px; }
+  .k-stnum button { width: 40px; }
+  .k-ctx button { min-height: 44px; }
+  /* iOS zooms into a text box under 16px */
+  .k-compose textarea, .k-pop textarea, .k-shownote textarea, .k-modal textarea { font-size: 16px; }
+  /* a pin's note and thread open under the bar, clear of the keyboard */
+  .k-pop, .k-pop.k-tpop { left: 8px !important; right: 8px; top: 56px !important; width: auto; }
+}

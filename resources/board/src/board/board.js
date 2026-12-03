@@ -20,6 +20,7 @@ import { groupKey, frameKey, snapShift, movedIn, withoutMode, withShift, extentO
 import { openShares, shareItems } from './shares.js';
 import { STYLE_PROPS, styleMark, styleValue, styleWords } from './styles.js';
 import { ALL, cleanTweaks, effectiveTweaks, parseTweaks, tweakLines, tweakPlan, tweakText, tweakValue, withQuery } from './tweaks.js';
+import { PHONE_QUERY, phoneTools, phoneMode, phoneDevice, pinchOf, pinchStep } from './phone.js';
 
 const DEV = {
   desktop: { w: 1440, h: 900, icon: '<rect x="2" y="4" width="20" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/>' },
@@ -98,13 +99,18 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   /* a deck (<body data-k-deck>): one slide per step, no picks to decide, a ▶ to present. The workbench learns it
      from the probe */
   let DECK = B.kind === 'deck';
+  /* a phone (phone.js): the same width as board.css's; it can change (a rotated phone, a narrowed window) */
+  const PHONE_MQ = globalThis.matchMedia?.(PHONE_QUERY);
+  let phone = !!PHONE_MQ?.matches;
+  /* no ?mode: on a phone each step picks its own (phoneMode), and that never goes into the URL */
+  let modeAuto = !Q.get('mode');
 
   const ui = {
     step: Math.max(1, +Q.get('step') || 1),
     mode: ['options', 'sizes', 'real'].includes(Q.get('mode')) ? Q.get('mode') : 'options',
     dev: (Q.get('dev') || '').split(',').filter(d => DEV[d]),
     /* a board opens at 100% with the options stacked (owner, 2026-10-28) */
-    zoom: Q.get('zoom') || (DECK ? 'fit' : DEF.zoom),
+    zoom: Q.get('zoom') || (DECK || phone ? 'fit' : DEF.zoom),
     arr: ['row', 'col', 'auto'].includes(Q.get('arr')) ? Q.get('arr') : DEF.arr,
     opt: Q.get('opt') || '',
     w: +Q.get('w') || 0,
@@ -209,9 +215,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       const p = new URLSearchParams(kept());
       if (OLD()) { p.set('round', R.number); }
       p.set('step', ui.step);
-      if (ui.mode !== 'options') { p.set('mode', ui.mode); }
+      if (ui.mode !== 'options' && !modeAuto) { p.set('mode', ui.mode); }
       if (ui.dev.length) { p.set('dev', ui.dev.join(',')); }
-      if (ui.zoom !== DEF.zoom) { p.set('zoom', ui.zoom); }
+      if (ui.zoom !== DEF.zoom && !(phone && ui.zoom === 'fit')) { p.set('zoom', ui.zoom); }
       if (ui.arr !== DEF.arr) { p.set('arr', ui.arr); }
       if (ui.opt) { p.set('opt', ui.opt); }
       if (ui.mode === 'real' && ui.w) { p.set('w', ui.w); }
@@ -256,6 +262,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     <nav class="k-side" id="side"></nav>
     <main class="k-canvas" id="canvas" data-drop="${esc(t('drop_here'))}"></main>
     <aside class="k-panel" id="panel"></aside>
+    <button class="k-scrim" data-act="scrim" tabindex="-1" aria-label="${esc(t('close'))}"></button>
     <div class="k-rsz" data-rsz="side"></div>
     <div class="k-rsz" data-rsz="panel"></div>
   </div>`;
@@ -266,6 +273,17 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     panel: { min: 260, max: 640, prop: '--pwo', key: ext.localKeys?.panel || 'kradan:panel-w' },
   };
   Object.values(SIDE_W).forEach(x => { const w = +getLocal(x.key); if (w) { $('#app').style.setProperty(x.prop, clamp(w, x.min, x.max) + 'px'); } });
+  /* on a phone the steps and the panel are drawers over the canvas, one open at a time, from their bar buttons */
+  let drawer = null;
+  function setDrawer(d) {
+    drawer = phone ? d : null;
+    const app = $('#app');
+    app.classList.toggle('k-phone', phone);
+    app.classList.toggle('drawer-side', drawer === 'side');
+    app.classList.toggle('drawer-panel', drawer === 'panel');
+    $$('.k-bar [data-act="side"], .k-bar [data-act="panel"]').forEach(b => (phone ? b.setAttribute('aria-pressed', String(drawer === b.dataset.act)) : b.removeAttribute('aria-pressed')));
+  }
+  setDrawer(null);
 
   /* ---------- frames, through the agent ---------- */
   const bridge = createBridge({ win: window });
@@ -401,7 +419,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   function devsFor(st) {
     if (DECK) { return ['slide']; }
     if (ui.mode === 'sizes') { return ui.dev.length ? ui.dev : ['desktop', 'tablet', 'phone']; }
-    return [ui.dev[0] || stepDevs(st)[0] || 'desktop'];
+    return [ui.dev[0] || (phone ? phoneDevice(stepDevs(st)) : stepDevs(st)[0]) || 'desktop'];
   }
   function frameSize(dev, shot) {
     if (dev === 'custom') { return { w: ui.w || 1024, h: 900 }; }
@@ -425,8 +443,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   /* ---------- render ---------- */
   function render() {
-    writeUrl();
     const st = step();
+    if (modeAuto && !DECK) { ui.mode = phone ? phoneMode(st) : 'options'; }
+    writeUrl();
     const app = $('#app');
     app.classList.toggle('noside', !ui.side);
     app.classList.toggle('nopanel', !ui.panel);
@@ -473,7 +492,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     $('#viewb').innerHTML = v.icon;
     $('#viewb').dataset.tip = `${t('view_menu')} · ${v.text}`;
   }
-  function setMode(m) { ui.mode = m; ui.dev = []; ui.opt = ''; if (ui.mode !== 'real') { ui.w = 0; } render(); }
+  function setMode(m) { modeAuto = false; ui.mode = m; ui.dev = []; ui.opt = ''; if (ui.mode !== 'real') { ui.w = 0; } render(); }
   function setDev(dv) {
     if (ui.mode === 'sizes') {
       const cur = devsFor(step());
@@ -604,6 +623,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
         const head = s.group && s.group !== STEPS[i - 1]?.group && !alone ? `<h4 class="k-sec">${esc(s.group)}</h4>` : '';
         return head + stepRow(s, i + 1);
       }).join('')
+      + (phone ? `<div class="k-sidecopy"><button class="k-btn" data-act="copy">${esc(t('copy'))}</button></div>` : '')
       + (ext.sideEnd ? ext.sideEnd(host) : '');
     paintWho();
   }
@@ -774,7 +794,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       <div class="k-hint">${t('hint')}</div>
       <div class="k-tools" id="tools">${toolbar()}</div>
       <div class="k-mini ${ui.mini ? '' : 'off'}" id="mini"><div class="k-mini-in"></div></div>`;
-    setTool(CAN_WRITE() || ['hand', 'use'].includes(ui.tool) ? ui.tool : 'hand');
+    setTool((CAN_WRITE() || ['hand', 'use'].includes(ui.tool)) && (!phone || phoneTools(CAN_WRITE(), VIEW_TOOLS).includes(ui.tool)) ? ui.tool : 'hand');
     frames = [];
     $$('figure.k-fr', cv).forEach(fig => {
       const g = groups[+fig.dataset.g], c = g.cells[+fig.dataset.c];
@@ -827,6 +847,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   function toolbar() {
     const btn = k => `<button class="k-ib" data-tool="${k}" data-tip="${esc(t(`tool_${k}`))} (${TOOL_KEYS[k]})">${svg(k)}</button>`;
     const sep = '<span class="k-tsep"></span>';
+    if (phone) { return phoneTools(CAN_WRITE(), VIEW_TOOLS).map(btn).join(''); }
     if (!CAN_WRITE()) { return VIEW_TOOLS.map(btn).join(''); }
     const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
     return [VIEW_TOOLS, ['pin', 'edit', 'style'], DRAW_TOOLS].map(g => g.map(btn).join('')).join(sep)
@@ -875,8 +896,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     return `<header class="qhead"><div class="qin">${st.group && st.group !== st.title ? `<div class="kick">${esc(st.group)}</div>` : ''}<h1>${esc(st.title)}</h1>
       ${looked.upd.has(n) ? `<div class="upd">${isNew(st) ? t('new_since') : t('updated_since')}</div>` : ''}
       ${st.sub ? `<p class="qsub">${esc(st.sub)}</p>` : ''}
-      ${o ? `<div class="qopt">${keys}<b>${esc(o.key)} ${esc(o.label)}</b>${o.trade ? `<br><span>${esc(o.trade)}</span>` : ''}</div>` : ''}</div></header>`;
+      ${o ? `<div class="qopt">${keys}<b>${esc(o.key)} ${esc(o.label)}</b>${phone && CAN_PICK() ? qpick(st, o) : ''}${o.trade ? `<br><span>${esc(o.trade)}</span>` : ''}</div>` : ''}</div></header>`;
   }
+  /* on a phone, 1:1 picks the option on show from the canvas too, as the option heads do side by side */
+  const qpick = (st, o) => { const on = myKeys(st.key).includes(o.key); return `<button class="k-qpick ${on ? 'on' : ''}" data-pick="${esc(o.key)}">${on ? t('picked') : t('pick')}</button>`; };
   function groupHtml(st, g, gi) {
     const picked = st.pickable && myKeys(st.key).includes(g.opt.key);
     const head = st.pickable && (ui.mode === 'options' || g.head)
@@ -903,6 +926,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       const w = $('.k-headwho', g);
       if (w) { w.innerHTML = pickers(st.key, g.dataset.key, ''); }
     });
+    $$('.qhead .k-qpick').forEach(b => { const on = keys.includes(b.dataset.pick); b.classList.toggle('on', on); b.textContent = on ? t('picked') : t('pick'); });
     const ol = $('#form .k-ol');
     if (ol) { ol.innerHTML = formOptions(st); }
     frames.forEach(applyTweaks);
@@ -962,7 +986,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     });
   }
   /* ---------- จัดเรียง: frames dragged into place (layout.js) ---------- */
-  const canArrange = () => ui.mode !== 'real' && !!$('#grps');
+  /* a phone pans with one finger, so nothing there drags frames */
+  const canArrange = () => !phone && ui.mode !== 'real' && !!$('#grps');
   const stepLayout = () => LAYOUT[step().key] || {};
   function applyLayout() {
     const lay = stepLayout();
@@ -1021,7 +1046,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if ($('#form')) { fitForm(); return; }
     const cv = $('#canvas'), board = $('#board');
     if (!board) { return; }
-    const pad = 32, cw = cv.clientWidth - pad * 2, ch = cv.clientHeight - pad * 2 - 60;
+    const pad = phone ? 12 : 32, cw = cv.clientWidth - pad * 2, ch = cv.clientHeight - pad * 2 - 60;
     const measure = col => {
       board.classList.toggle('col', col);
       let z = view.z || 1;
@@ -1030,11 +1055,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     };
     let col = false;
     if (ui.mode !== 'real' && $('#grps').children.length > 1) {
-      if (ui.arr === 'col') { col = true; } else if (ui.arr === 'auto') { const zr = measure(false), zc = measure(true); col = zr < 0.6 && zc > zr * 1.3; }
+      if (ui.arr === 'col' || phone) { col = true; } else if (ui.arr === 'auto') { const zr = measure(false), zc = measure(true); col = zr < 0.6 && zc > zr * 1.3; }
     }
     /* a whole page (a flow without steps) reads like a document: fit its width, start at the top */
     const whole = frames.length > 0 && frames.every(f => f.cell.shot.whole);
-    view.z = ui.mode === 'real' ? 1 : whole ? Math.min(1, cw / board.offsetWidth) : measure(col);
+    /* 1:1 on a phone fits the screen's width: a desktop frame at 100% would be a corner of it */
+    view.z = ui.mode === 'real' ? (phone ? Math.min(1, cw / board.offsetWidth) : 1) : whole ? Math.min(1, cw / board.offsetWidth) : measure(col);
     board.classList.toggle('col', col);
     cv.style.setProperty('--z', view.z);
     /* frames dragged out of the board's own box still fit */
@@ -1911,6 +1937,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   function go(n, { following = false } = {}) {
     if (!following) { stopFollowing(); }
     const moved = clamp(n, 1, STEPS.length) !== ui.step;
+    /* a phone opens each step fitted, whatever the last one was pinched to */
+    if (phone && moved) { ui.zoom = 'fit'; }
     lookAt(ui.step); ui.step = clamp(n, 1, STEPS.length); ui.opt = ''; tweakScope = ''; render(); lookAt(ui.step);
     if (moved) { presence?.moved(); }
   }
@@ -2007,7 +2035,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (t0.dataset.boardfold !== undefined) { boardsOpen = !boardsOpen; setLocal(BOARDS_OPEN, boardsOpen); renderSide(); return; }
     if (t0.dataset.ptab) { setTab(t0.dataset.ptab); return; }
     const d = t0.dataset;
-    if (d.step) { e.preventDefault(); go(+d.step); return; }
+    if (d.step) { e.preventDefault(); setDrawer(null); go(+d.step); return; }
     if (d.tool) { setTool(d.tool); writeUrl(); return; }
     if (d.pick) { togglePick(d.pick); return; }
     if (d.showopt) { ui.opt = d.showopt; render(); return; }
@@ -2037,6 +2065,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (act === 'z100') { zoomCenter(1 / view.z); }
     if (act === 'zin') { zoomCenter(1.25); }
     if (act === 'zout') { zoomCenter(0.8); }
+    if (act === 'scrim') { setDrawer(null); }
+    if ((act === 'side' || act === 'panel') && phone) { setDrawer(drawer === act ? null : act); return; }
+    if (act === 'copy' && drawer) { setDrawer(null); }
     if (act === 'side') { ui.side = !ui.side; $('#app').classList.toggle('noside', !ui.side); writeUrl(); requestAnimationFrame(() => (ui.zoom === 'fit' ? fit() : applyView())); }
     if (act === 'panel') { ui.panel = !ui.panel; $('#app').classList.toggle('nopanel', !ui.panel); writeUrl(); requestAnimationFrame(() => (ui.zoom === 'fit' ? fit() : applyView())); }
     if (act === 'copy') { openCopy(); }
@@ -2085,7 +2116,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (e.key === 'ArrowLeft') { go(ui.step - 1); }
     if (e.shiftKey && e.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); }
     if (e.shiftKey && e.code === 'Digit0') { zoomCenter(1 / view.z); }
-    if (e.key === 'Escape') { closeCtx(); closePop(false); closeThread(); $$('.k-modal').pop()?.remove(); }
+    if (e.key === 'Escape') { closeCtx(); closePop(false); closeThread(); $$('.k-modal').pop()?.remove(); setDrawer(null); }
   });
   document.addEventListener('keyup', e => { if (e.code === 'Space') { spacePan(false); } });
   document.addEventListener('change', e => {
@@ -2186,11 +2217,49 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (!(handy || onBackground || e.button === 1)) { return; }
     e.preventDefault();
     let lx = e.clientX, ly = e.clientY;
+    const id = e.pointerId;
     cv.classList.add('dragging');
-    const move = ev => { pan(ev.clientX - lx, ev.clientY - ly); lx = ev.clientX; ly = ev.clientY; };
-    const up = () => { cv.classList.remove('dragging'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+    /* one pointer's drag: a second finger pinches (below), and this one picks up again where it is */
+    const move = ev => {
+      if (ev.pointerId !== id) { return; }
+      if (!pinch) { pan(ev.clientX - lx, ev.clientY - ly); }
+      lx = ev.clientX; ly = ev.clientY;
+    };
+    const up = ev => {
+      if (ev.pointerId !== id) { return; }
+      cv.classList.remove('dragging');
+      ['pointermove', 'pointerup', 'pointercancel'].forEach((k, i) => removeEventListener(k, i ? up : move));
+    };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  });
+  /* two fingers on the canvas pinch to zoom about their midpoint and pan with it (board.css: touch-action none) */
+  const fingers = new Map();
+  let pinch = null;
+  document.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch' || !e.target.closest?.('#canvas') || e.target.closest('#form')) { return; }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 2) { pinch = pinchOf(...fingers.values()); closeCtx(); }
+  }, true);
+  addEventListener('pointermove', e => {
+    if (!fingers.has(e.pointerId)) { return; }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinch || fingers.size < 2) { return; }
+    const now = pinchOf(...[...fingers.values()].slice(0, 2)), s = pinchStep(pinch, now);
+    pan(s.dx, s.dy);
+    zoomAt(s.cx, s.cy, s.factor);
+    pinch = now;
+  }, true);
+  const lift = e => { fingers.delete(e.pointerId); if (fingers.size < 2) { pinch = null; } };
+  addEventListener('pointerup', lift, true);
+  addEventListener('pointercancel', lift, true);
+  PHONE_MQ?.addEventListener?.('change', e => {
+    phone = e.matches;
+    setDrawer(null);
+    if (!started) { return; }
+    if (phone) { ui.zoom = 'fit'; }
+    render();
   });
   document.addEventListener('pointermove', e => {
     if (ui.tool !== 'style' || e.buttons) { return; }
@@ -2292,6 +2361,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   });
 
   /* ---------- start ---------- */
+  let started = false;
   STEPS = stepsFrom(R.steps || [], null);
   ui.step = Math.min(ui.step, STEPS.length || 1);
   renderBar();
@@ -2302,6 +2372,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     STEPS = stepsFrom(R.steps || [], detail);
     ui.step = Math.min(ui.step, STEPS.length || 1);
     loadLooked();
+    started = true;
     render();
     lookAt(ui.step);
     presence = startPresence({

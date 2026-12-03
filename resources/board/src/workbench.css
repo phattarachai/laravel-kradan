@@ -43,3 +43,11 @@
 .wb-danger:disabled { background: #fff; color: var(--faint); border-color: var(--line); }
 .wb-core { font-size: 11px; color: var(--faint); padding: 16px 12px 10px; }
 .k-side .k-bfold { margin: 2px 2px; width: calc(100% - 4px); font-weight: 500; }
+
+/* a phone (board.css): the bar's own padding, and the page manager without its date column */
+@media (max-width: 720px) {
+  .workbench .k-bar { padding: 0 4px; }
+  .wb-mglist th:nth-child(4), .wb-mglist td:nth-child(4) { display: none; }
+  .wb-mglist input[type="checkbox"] { width: 22px; height: 22px; }
+  .wb-miss .ln { min-height: 40px; align-items: center; }
+}

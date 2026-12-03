@@ -164,35 +164,53 @@ export function answered(s, n, step = null) {
     || s.edits.some(x => x.step === n) || (s.styles || []).some(x => x.step === n) || !!s.seen[n] || tweaked;
 }
 
-/* review.json for inbox.py, in the old workbench's shape */
-export function reviewJson(s, { slug, page, title, steps, missing, text, sent }) {
+/*
+ * review.json for inbox.py, in the old workbench's shape. It also carries what rebuilds the state on another device
+ * (fromReviewJson): each step's comments as kept (replies too) and its raw tweak values, every item on the canvas, and
+ * stateAt, when this state was last written. Frame positions (wb:layout) never go in.
+ */
+export function reviewJson(s, { slug, page, title, steps, missing, text, sent, items = null }) {
   return {
-    slug, page, title, sent, savedAt: new Date().toISOString(), text,
+    slug, page, title, sent, savedAt: new Date().toISOString(), stateAt: s.savedAt || '', text,
     steps: steps.map((st, i) => ({
       n: i + 1, group: st.group, title: st.title, options: (st.options || []).map(o => o.key), picks: picksOf(s, i + 1),
       note: s.notes[i + 1] || '', pins: s.pins.filter(p => p.step === i + 1), edits: s.edits.filter(x => x.step === i + 1),
       styles: (s.styles || []).filter(x => x.step === i + 1), seen: !!s.seen[i + 1],
       tweaks: tweakLines(st.tweaks || [], s.tweaks?.[i + 1], optionKeys(st)).map(({ option, key, label, value, text }) => ({ option, key, label, value, text })),
+      comments: s.comments.filter(c => c.step === i + 1),
+      tweakValues: tweaksOf(s, i + 1) || {},
     })),
     missing, overall: s.overall || '',
+    ...(items ? { items } : {}),
   };
 }
 
-/* a round's answers as review.json filed them, in the shape of the state */
-export function fromReviewJson(rv) {
+/*
+ * A round's answers as review.json filed them, in the shape of the state. One written by this core rebuilds exactly
+ * (comments, tweakValues); an older one keeps a step's note as one comment and its tweaks as their lines. `rebase`
+ * moves a frame's URL from the folder it was written in to this one (another origin, the design gateway).
+ */
+export function fromReviewJson(rv, { rebase = x => x } = {}) {
   const s = emptyState();
   s.overall = rv?.overall || '';
+  if (rv?.stateAt) { s.savedAt = rv.stateAt; }
+  const moved = list => (Array.isArray(list) ? list : []).map(x => (typeof x?.src === 'string' ? { ...x, src: rebase(x.src) } : x));
   (rv?.steps || []).forEach(x => {
-    s.picks[x.n] = x.picks || [];
-    if (x.note) { s.notes[x.n] = x.note; s.comments.push({ id: x.n, step: x.n, body: x.note, at: rv.savedAt || '' }); }
+    if (Array.isArray(x.picks) && x.picks.length) { s.picks[x.n] = x.picks; }
+    if (x.note) { s.notes[x.n] = x.note; }
+    if (Array.isArray(x.comments)) { s.comments.push(...x.comments); } else if (x.note) { s.comments.push({ id: x.n, step: x.n, body: x.note, at: rv.savedAt || '' }); }
     if (x.seen) { s.seen[x.n] = true; }
-    s.pins.push(...(x.pins || []));
-    s.edits.push(...(x.edits || []));
-    s.styles.push(...(Array.isArray(x.styles) ? x.styles : []));
-    (Array.isArray(x.tweaks) ? x.tweaks : []).forEach(tw => {
-      const scope = tw.option || '*';
-      s.tweaks[x.n] = { ...s.tweaks[x.n], [scope]: { ...s.tweaks[x.n]?.[scope], [tw.key]: tw.value } };
-    });
+    s.pins.push(...moved(x.pins));
+    s.edits.push(...moved(x.edits));
+    s.styles.push(...moved(x.styles));
+    if (x.tweakValues && typeof x.tweakValues === 'object' && !Array.isArray(x.tweakValues)) {
+      if (Object.keys(x.tweakValues).length) { s.tweaks[x.n] = x.tweakValues; }
+    } else {
+      (Array.isArray(x.tweaks) ? x.tweaks : []).forEach(tw => {
+        const scope = tw.option || '*';
+        s.tweaks[x.n] = { ...s.tweaks[x.n], [scope]: { ...s.tweaks[x.n]?.[scope], [tw.key]: tw.value } };
+      });
+    }
   });
   return s;
 }
