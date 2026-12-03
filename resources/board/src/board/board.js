@@ -15,6 +15,7 @@ import { createItems, DRAW_TOOLS, STROKES, STICKIES } from './items.js';
 import { PANEL_TABS, tabOf, tabKey, panelCounts } from './panel-tabs.js';
 import { createKeep, answersKey } from './keep.js';
 import { createPresenter, printDeck } from '../present.js';
+import { fitScale, showKey, slideOfOption, slideOfStep, slidesOf } from './show.js';
 import { openShares, shareItems } from './shares.js';
 import { STYLE_PROPS, styleMark, styleValue, styleWords } from './styles.js';
 import { ALL, cleanTweaks, effectiveTweaks, parseTweaks, tweakLines, tweakPlan, tweakText, tweakValue, withQuery } from './tweaks.js';
@@ -217,6 +218,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       if (!ui.side) { p.set('side', 'off'); }
       if (!ui.panel) { p.set('panel', 'off'); }
       if (presenting) { p.set('present', presenter.state.n); }
+      if (show) { p.set('present', ui.step); }
       history.replaceState(null, '', '?' + p.toString());
     }, 150);
   }
@@ -306,7 +308,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (type === 'pointerdown') { closeCtx(); return; }
     if (type === 'key') {
       if (d.code === 'Space') { spacePan(!d.up); return; }
-      if (d.code === 'KeyF' && DECK) { present(); return; }
+      if (d.code === 'KeyF') { present(); return; }
       if (d.code === 'Escape') { closeCtx(); closePop(false); return; }
       toolKey(d.code);
       return;
@@ -430,7 +432,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     $('#minib').setAttribute('aria-pressed', ui.mini);
     $('#arr').style.display = ui.mode === 'real' || DECK || st.form ? 'none' : '';
     $('#sync').style.display = $('#viewb').style.display = DECK || st.form ? 'none' : '';
-    $('#presentb').hidden = !DECK;
+    /* ▶ presents a deck as slides, any other page one step and one option at a time (show.js) */
+    $('#presentb').hidden = false;
+    $('#presentb').dataset.tip = t(DECK ? 'present_tip' : 'show_tip');
     /* แชร์ holds a deck's public links and its PDF; a decision board has neither, so the button stays greyed out
        there (for people who could share) to say why */
     const canShare = !!(caps.share && ME.can?.share);
@@ -882,6 +886,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
   /* a pick only changes marks; the canvas, its frames and the view stay as they are */
   function refreshPicks() {
+    /* the show is in front, and the canvas behind still holds the step it was opened on */
+    if (show) { paintShow(); return; }
     const st = step(), keys = myKeys(st.key);
     $$('.grp[data-key]').forEach(g => {
       const on = keys.includes(g.dataset.key);
@@ -1363,6 +1369,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     items.merge(fresh.items || []);
     PICKS = fresh.picks || [];
     COMMENTS = fresh.comments || [];
+    if (show) { paintShow(); return; }
     renderPins();
     frames.forEach(f => applyStyles(f));
     refreshPicks();
@@ -1608,11 +1615,227 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     });
   }
   function present(n = ui.step, full = true) {
-    if (!DECK) { return; }
+    if (!DECK) { openShow(n, full); return; }
     closeCtx(); closePop(true); closeThread();
     presenting = true;
     presenter.open(n, { full });
     writeUrl();
+  }
+
+  /* ---------- present for any review page: the steps full screen, one option at a time (show.js) ----------
+     The slide is the board's own frame of that step and option (crop, tweaks, edits, จัดวาง), and ui.step follows
+     the show, so a pick (1–9) or a note (N) is the board's own answer on that step. The canvas behind catches up
+     when the show ends. */
+  let show = null;
+  function openShow(n = ui.step, full = true) {
+    if (show || !STEPS.length) { return; }
+    closeCtx(); closePop(true); closeThread(); endEdit(true); unselectStyle();
+    const el = document.createElement('div');
+    el.className = 'k-present k-show awake';
+    el.tabIndex = -1;
+    el.innerHTML = `<div class="k-showscroll"><div class="k-showstage"></div></div><div class="k-showhead"></div>
+      <form class="k-shownote" hidden><textarea rows="3" placeholder="${esc(t('show_note_ph'))}"></textarea>
+        <div class="row"><span>${esc(t('show_note_keys'))}</span><button class="k-btn" type="button" data-show="unnote">${esc(t('cancel'))}</button><button class="k-btn k-primary" type="submit">${esc(t('save'))}</button></div></form>
+      <div class="k-pbar"><button data-show="prev" title="${esc(t('prev'))}">${svg('prev')}</button><span class="k-pnum"></span><button data-show="next" title="${esc(t('next'))}">${svg('next')}</button>
+        <span class="k-showkeys">${esc(t('show_keys'))}</span>
+        <button data-show="full" title="${esc(t('fullscreen'))}">${svg('fit')}</button><button data-show="close" title="${esc(t('present_end'))}">${svg('x', '<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>`;
+    document.body.appendChild(el);
+    show = { el, slides: slidesOf(STEPS), i: -1, f: null, fullByKey: false };
+    el.addEventListener('click', onShowClick);
+    el.addEventListener('submit', e => { e.preventDefault(); saveShowNote(); });
+    el.addEventListener('pointermove', wakeShow);
+    el.addEventListener('wheel', onShowWheel, { passive: false });
+    addEventListener('keydown', onShowKey, true);
+    addEventListener('resize', layoutShow);
+    document.addEventListener('fullscreenchange', onShowFull);
+    showAt(slideOfStep(show.slides, n));
+    el.focus();
+    if (full) { el.requestFullscreen?.().catch(() => { /* not from a gesture: the window stays */ }); }
+    wakeShow();
+  }
+  function closeShow() {
+    if (!show) { return; }
+    const s = show;
+    removeEventListener('keydown', onShowKey, true);
+    removeEventListener('resize', layoutShow);
+    document.removeEventListener('fullscreenchange', onShowFull);
+    if (document.fullscreenElement) { s.fullByKey = true; document.exitFullscreen?.(); }
+    if (s.f) { bridge.remove(s.f.ifr.contentWindow); }
+    s.el.remove();
+    show = null;
+    render();
+  }
+  function showAt(i) {
+    const slides = show.slides, to = clamp(i, 0, slides.length - 1), s = slides[to], was = slides[show.i];
+    show.i = to;
+    if (s.si + 1 !== ui.step) { lookAt(ui.step); ui.step = s.si + 1; ui.opt = ''; tweakScope = ''; lookAt(ui.step); presence?.moved(); }
+    writeUrl();
+    paintShow();
+    if (!was || was.si !== s.si || was.oi !== s.oi || was.shi !== s.shi) { mountSlide(s); }
+  }
+  function mountSlide(s) {
+    const st = STEPS[s.si], o = st.options[s.oi], stage = $('.k-showstage', show.el);
+    if (show.f) { bridge.remove(show.f.ifr.contentWindow); }
+    show.f = null;
+    $('.k-showscroll', show.el).scrollTop = 0;
+    if (s.shi < 0) {
+      stage.style.cssText = '';
+      stage.innerHTML = `<div class="k-showcard">${o.key ? `<span class="key">${esc(o.key)}</span>` : ''}<h2>${esc(o.label || st.title)}</h2>${o.text ? `<p class="tx">${esc(o.text)}</p>` : ''}${o.trade ? `<p class="tr">${esc(o.trade)}</p>` : ''}</div>`;
+      return;
+    }
+    const shot = o.shots[s.shi], dev = shot.crop ? (ui.dev[0] || stepDevs(st)[0] || 'desktop') : (ui.dev[0] || shot.show?.[0] || stepDevs(st)[0] || 'desktop');
+    const f = { opt: o, cell: { shot, dev }, size: frameSize(dev === 'slide' ? 'desktop' : dev, shot), crop: shot.crop ? { x: 0, y: 0, w: 0, h: 0 } : null, scrollY: 0 };
+    stage.innerHTML = '<div class="k-showclip"></div>';
+    const ifr = newFrame({ tabIndex: -1 });
+    f.ifr = ifr;
+    ifr.style.width = f.size.w + 'px';
+    ifr.style.height = (f.crop ? 1200 : f.size.h) + 'px';
+    $('.k-showclip', stage).appendChild(ifr);
+    bridge.add(ifr.contentWindow, { origins: ORIGINS, on: onShowFrame, f });
+    bridge.frames.set(ifr.contentWindow, Object.assign(f, { win: ifr.contentWindow, origins: ORIGINS, on: onShowFrame }));
+    f.url = frameUrl(f);
+    loadFrame(ifr, f.url);
+    show.f = f;
+    layoutShow();
+  }
+  function onShowFrame(type, d, f) {
+    if (!show || show.f !== f) { return; }
+    if (type === 'ready') { hookShow(f); return; }
+    if (type === 'cropped' && f.crop && d.rect) { f.crop = { ...d.rect }; layoutShow(); return; }
+    if (type === 'resized' && f.crop && f.cell.shot.whole) { f.crop.h = Math.min(16000, Math.ceil(+d.height || 0)); layoutShow(); return; }
+    if (type === 'scrolled') { f.scrollY = +d.y || 0; return; }
+    if (type === 'wheel') { $('.k-showscroll', show.el).scrollBy(d.dx, d.dy); return; }
+    if (type === 'key' && !d.up) { showAct(d.code); }
+  }
+  async function hookShow(f) {
+    applyTweaks(f);
+    if (f.crop) {
+      const r = f.cell.shot.whole ? null : await bridge.ask(f.ifr.contentWindow, 'crop', { step: f.cell.shot.si, key: step()?.key, option: f.cell.shot.key });
+      if (r?.rect) { f.crop = { ...r.rect }; } else {
+        const m = await bridge.ask(f.ifr.contentWindow, 'measure');
+        f.cell.shot.whole = true;
+        f.crop = { x: 0, y: 0, w: f.size.w, h: Math.min(16000, m?.height || f.size.h) };
+      }
+    }
+    applyEdits(f);
+    applyStyles(f);
+    layoutShow();
+  }
+  /* a crop fills the width (up to 1.5×) and scrolls when taller than the window; a live screen fits whole */
+  function layoutShow() {
+    const f = show?.f;
+    if (!f) { return; }
+    const box = $('.k-showscroll', show.el), stage = $('.k-showstage', show.el), clip = $('.k-showclip', stage);
+    const w = f.crop ? (f.crop.w || Math.min(f.size.w, 960)) : f.size.w, h = f.crop ? (f.crop.h || 480) : f.size.h;
+    const z = fitScale(w, h, box.clientWidth - 96, box.clientHeight - 200, { whole: !f.crop });
+    stage.style.width = `${Math.round(w * z)}px`;
+    stage.style.height = `${Math.round(h * z)}px`;
+    Object.assign(clip.style, { width: `${w}px`, height: `${h}px`, transform: `scale(${z})` });
+    if (f.crop) {
+      f.ifr.style.left = `${-f.crop.x}px`;
+      f.ifr.style.top = `${-f.crop.y}px`;
+      f.ifr.style.height = `${Math.min(16000, Math.max(f.size.h, Math.ceil(f.crop.y + f.crop.h + 40)))}px`;
+    }
+  }
+  /* the step, the option on show and its trade-off, which options this viewer picked, and how to pick */
+  function paintShow() {
+    const s = show.slides[show.i], st = STEPS[s.si], o = st.options[s.oi], keys = myKeys(st.key), picked = keys.includes(o.key);
+    const opts = st.pickable && st.options.length > 1 ? `<div class="k-showopts">${st.options.map((x, i) => `<button data-showopt="${i}" aria-current="${i === s.oi}" class="${keys.includes(x.key) ? 'picked' : ''}" title="${esc(x.label)}">${esc(x.key)}</button>`).join('')}</div>` : '';
+    const pick = st.pickable && CAN_PICK()
+      ? `<button class="k-showpick ${picked ? 'on' : ''}" data-show="pick">${esc(picked ? t('show_picked', { k: o.key }) : t('show_pick', { n: s.oi + 1, k: o.key }))}</button>` : '';
+    const shots = o.shots.length > 1 && s.shi >= 0 ? ` · ${s.shi + 1}/${o.shots.length}${o.shots[s.shi].cap ? ` ${o.shots[s.shi].cap}` : ''}` : '';
+    $('.k-showhead', show.el).innerHTML = `<div class="k-showq"><div class="n">${esc(t('show_step', { n: s.si + 1, total: STEPS.length }))}${st.group && st.group !== st.title ? ` · ${esc(st.group)}` : ''}</div>
+      <h2>${esc(st.title)}</h2>
+      ${st.pickable ? `<div class="k-showopt"><b>${esc(o.key)}</b> ${esc(o.label)}${esc(shots)}${o.trade ? `<span class="tr">${esc(o.trade)}</span>` : ''}</div>` : st.sub ? `<div class="k-showopt"><span class="tr">${esc(st.sub)}</span></div>` : ''}</div>
+      <div class="k-showside">${opts}${pick}</div>`;
+    $('.k-pnum', show.el).textContent = `${show.i + 1} / ${show.slides.length}`;
+  }
+  function showAct(code) {
+    const a = showKey(code);
+    if (!a || !show) { return false; }
+    if (a.nav) { showAt(show.i + a.nav); }
+    if (a.first) { showAt(0); }
+    if (a.last) { showAt(show.slides.length - 1); }
+    if (a.pick) { pickInShow(a.pick - 1); }
+    if (a.note) { openShowNote(); }
+    if (a.full) { toggleShowFull(); }
+    if (a.close) { closeShow(); }
+    return true;
+  }
+  /* 1–9: pick that option of the step, or take the pick back, and show it */
+  function pickInShow(oi) {
+    const st = step(), o = st?.options[oi];
+    if (!o || !st.pickable || !CAN_PICK()) { return; }
+    togglePick(o.key);
+    const at = slideOfOption(show.slides, ui.step - 1, oi);
+    if (at >= 0 && show.slides[show.i].oi !== oi) { showAt(at); } else { paintShow(); }
+  }
+  function openShowNote() {
+    if (!CAN_WRITE()) { return; }
+    const form = $('.k-shownote', show.el);
+    form.hidden = false;
+    $('textarea', form).focus();
+  }
+  function closeShowNote() {
+    const form = $('.k-shownote', show.el);
+    form.hidden = true;
+    $('textarea', form).value = '';
+    show.el.focus();
+  }
+  async function saveShowNote() {
+    const ta = $('.k-shownote textarea', show.el), text = ta.value.trim();
+    if (!text) { closeShowNote(); return; }
+    ta.disabled = true;
+    const c = await postComment({ step: step().key, body: text });
+    ta.disabled = false;
+    if (c) { closeShowNote(); toast(t('show_noted')); }
+  }
+  function onShowKey(e) {
+    if (!show) { return; }
+    if (e.target.closest?.('.k-shownote')) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeShowNote(); }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopImmediatePropagation(); saveShowNote(); }
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) { return; }
+    if (showAct(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }
+  function onShowClick(e) {
+    const b = e.target.closest('[data-show], [data-showopt]');
+    if (!b) { return; }
+    if (b.dataset.showopt !== undefined) { showAt(slideOfOption(show.slides, ui.step - 1, +b.dataset.showopt)); }
+    const a = b.dataset.show;
+    if (a === 'prev') { showAt(show.i - 1); }
+    if (a === 'next') { showAt(show.i + 1); }
+    if (a === 'pick') { pickInShow(show.slides[show.i].oi); }
+    if (a === 'unnote') { closeShowNote(); return; }
+    if (a === 'full') { toggleShowFull(); }
+    if (a === 'close') { closeShow(); return; }
+    show?.el.focus();
+  }
+  /* a live screen scrolls itself; the stage scrolls a tall crop */
+  function onShowWheel(e) {
+    const f = show?.f;
+    if (!f || f.crop || e.target.closest('.k-shownote')) { return; }
+    e.preventDefault();
+    bridge.tell(f.ifr.contentWindow, 'scroll', { y: Math.max(0, (f.scrollY || 0) + e.deltaY) });
+  }
+  function toggleShowFull() {
+    if (document.fullscreenElement) { show.fullByKey = true; document.exitFullscreen?.(); return; }
+    show.el.requestFullscreen?.().catch(() => {});
+  }
+  /* leaving fullscreen with the browser's own Esc ends the show, as with a deck */
+  function onShowFull() {
+    if (!show) { return; }
+    if (!document.fullscreenElement && !show.fullByKey) { closeShow(); return; }
+    show.fullByKey = false;
+    layoutShow();
+  }
+  let showIdle;
+  function wakeShow() {
+    show?.el.classList.add('awake');
+    clearTimeout(showIdle);
+    showIdle = setTimeout(() => show?.el.classList.remove('awake'), 2600);
   }
 
   /* ---------- tools, minimap, zoom-to ---------- */
@@ -1776,7 +1999,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (tk) { e.preventDefault(); setTab(tk, true); return; }
     if (items.keyDown(e)) { return; }
     if (e.code === 'Space') { e.preventDefault(); spacePan(true); return; }
-    if (DECK && e.code === 'KeyF' && !e.metaKey && !e.ctrlKey && !e.altKey) { present(); return; }
+    if (e.code === 'KeyF' && !e.metaKey && !e.ctrlKey && !e.altKey) { present(); return; }
     if (!e.metaKey && !e.ctrlKey && !e.altKey && toolKey(e.code)) { return; }
     /* จัดวาง: the arrows nudge the selected element by the grid, Esc lets it go */
     if (ui.tool === 'style' && styling && !e.metaKey && !e.ctrlKey && !e.altKey && /^Arrow/.test(e.key)) {
@@ -2022,7 +2245,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     loadBoards();
     if (ext.bar) { $('#extbar').innerHTML = ext.bar(host); }
     /* ?present=N opens the show where it was; fullscreen needs a key or a click, so it starts in the window */
-    if (DECK && Q.has('present')) { present(clamp(+Q.get('present') || 1, 1, STEPS.length), false); }
+    if (Q.has('present')) { present(clamp(+Q.get('present') || 1, 1, STEPS.length), false); }
     ext.start?.(host);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); } });
   });
