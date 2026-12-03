@@ -16,6 +16,7 @@ import { PANEL_TABS, tabOf, tabKey, panelCounts } from './panel-tabs.js';
 import { createKeep, answersKey } from './keep.js';
 import { createPresenter, printDeck } from '../present.js';
 import { fitScale, showKey, slideOfOption, slideOfStep, slidesOf } from './show.js';
+import { groupKey, frameKey, snapShift, movedIn, withoutMode, withShift, extentOf } from './layout.js';
 import { openShares, shareItems } from './shares.js';
 import { STYLE_PROPS, styleMark, styleValue, styleWords } from './styles.js';
 import { ALL, cleanTweaks, effectiveTweaks, parseTweaks, tweakLines, tweakPlan, tweakText, tweakValue, withQuery } from './tweaks.js';
@@ -158,6 +159,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const isMe = u => String(u?.id) === String(ME.id);
   const picksFor = key => PICKS.filter(p => p.step === key);
   const myPick = key => picksFor(key).find(p => isMe(p.user));
+  /* จัดเรียง (layout.js): how far I dragged this round's frames, per step; only mine, never in the review */
+  let LAYOUT = B.layout && typeof B.layout === 'object' && !Array.isArray(B.layout) ? { ...B.layout } : {};
   const myKeys = key => myPick(key)?.options || [];
   const mySeen = key => !!myPick(key)?.seen;
   /* tweaks are kept per step and person, {"*": {key: value}, "B": {key: value}} (tweaks.js) */
@@ -243,6 +246,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       <button class="k-btn k-shareb" id="shareb" data-act="share" aria-haspopup="menu" aria-expanded="false" hidden>${svg('share')}${esc(t('share'))}<span class="k-caret">▾</span></button>
       <span class="k-sep"></span>
       <span class="k-zoom tnum">${ib('data-act="zout"', 'zout', t('zoom_out'))}<button class="k-pct" id="zpct" data-act="z100" data-tip="${esc(t('zoom_100'))}"></button>${ib('data-act="zin"', 'zin', t('zoom_in'))}${ib('data-act="fit" id="fitb"', 'fit', t('fit'))}</span>
+      <button class="k-btn k-rearr" id="rearr" data-act="rearr" hidden data-tip="${esc(t('rearrange_tip'))}">${esc(t('rearrange'))}</button>
       ${ib('data-act="arr" id="arr"', 'arr', t('arrange'))}${ib('data-act="sync" id="sync"', 'sync', t('sync'))}${ib('data-act="mini" id="minib"', 'mini', t('mini'), true)}
       ${ib('data-act="panel"', 'panel', t('panel'), true)}
       <span id="statusb"></span>
@@ -763,6 +767,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const cv = $('#canvas');
     bridge.clear();
     cv.classList.toggle('formmode', !!st.form);
+    $('#rearr').hidden = true;
     if (st.form) { renderForm(st); return; }
     const groups = plan();
     cv.innerHTML = `<div class="k-board" id="board">${questionHtml(st)}<div class="grps" id="grps">${groups.map((g, gi) => groupHtml(st, g, gi)).join('')}</div></div>
@@ -786,6 +791,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       frames.push(f);
     });
     sizeFrames();
+    applyLayout();
     userMoved = false;
     if (ui.zoom === 'fit') { fit(); } else { $('#board').classList.toggle('col', ui.mode !== 'real' && ui.arr !== 'row'); view.z = clamp(+ui.zoom / 100 || 1, 0.05, 4); view.x = 32; view.y = 32; applyView(); }
     items.render();
@@ -878,11 +884,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
          <span class="k-headwho">${pickers(st.key, g.opt.key, '')}</span>
          ${CAN_PICK() ? `<button class="pick" data-pick="${esc(g.opt.key)}">${picked ? t('picked') : t('pick')}</button>` : ''}</div>${g.opt.trade ? `<div class="grp-t">${esc(g.opt.trade)}</div>` : ''}`
       : (g.shotCap ? `<div class="grp-h"><span class="lbl">${esc(g.shotCap)}</span></div>` : '');
-    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}">
+    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}" data-lk="${esc(frameKey(ui.mode, g.opt.key, c.dev, Math.max(0, g.opt.shots.indexOf(c.shot))))}">
         <figcaption><span class="cap">${esc(ui.mode === 'sizes' ? '' : c.shot.cap)}</span><span class="dim tnum"></span></figcaption>
         <div class="vp ${c.shot.crop ? 'crop' : c.dev}"><div class="scr"><div class="k-flayer"><div class="k-flin"></div></div><div class="pinlayer"></div></div>${ui.mode === 'real' ? `<div class="handle" data-tip="${esc(t('drag_width'))}"></div>` : ''}</div>
       </figure>`).join('');
-    return `<section class="grp ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}">${head}<div class="shots">${cells}<div class="k-ilayer" data-opt="${esc(g.opt.key)}"></div></div></section>`;
+    return `<section class="grp ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}" data-lk="${esc(groupKey(ui.mode, g.opt.key, gi))}">${head}<div class="shots">${cells}<div class="k-ilayer" data-opt="${esc(g.opt.key)}"></div></div></section>`;
   }
   /* a pick only changes marks; the canvas, its frames and the view stay as they are */
   function refreshPicks() {
@@ -955,6 +961,62 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       requestAnimationFrame(() => requestAnimationFrame(() => { f.ifr.style.width = w; }));
     });
   }
+  /* ---------- จัดเรียง: frames dragged into place (layout.js) ---------- */
+  const canArrange = () => ui.mode !== 'real' && !!$('#grps');
+  const stepLayout = () => LAYOUT[step().key] || {};
+  function applyLayout() {
+    const lay = stepLayout();
+    $$('#grps [data-lk]').forEach(el => {
+      const s = lay[el.dataset.lk];
+      el.style.translate = s ? `${s.x}px ${s.y}px` : '';
+      el.classList.toggle('moved', !!s);
+    });
+    $('#rearr').hidden = !canArrange() || !movedIn(lay, ui.mode);
+  }
+  /* the box around the board and every frame dragged out of it, in board pixels */
+  function boardExtent() {
+    const board = $('#board'), b = board.getBoundingClientRect(), s = b.width / board.offsetWidth || 1;
+    const rects = $$('#grps [data-lk].moved').map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - b.left) / s, y: (r.top - b.top) / s, w: r.width / s, h: r.height / s }; });
+    return extentOf(board.offsetWidth, board.offsetHeight, rects);
+  }
+  /* one step's moves, sent in order (a drag then จัดเรียงใหม่ lands as made), undone with ⌘Z */
+  let layoutQ = Promise.resolve();
+  function putLayout(key, next, record = true) {
+    const before = LAYOUT[key] || {};
+    if (JSON.stringify(before) === JSON.stringify(next)) { applyLayout(); return; }
+    if (Object.keys(next).length) { LAYOUT[key] = next; } else { delete LAYOUT[key]; }
+    if (record) { items.record(() => putLayout(key, before, false), () => putLayout(key, next, false)); }
+    if (step().key === key && !show) { applyLayout(); renderMini(); }
+    const round = R.number;
+    layoutQ = layoutQ.then(() => api.layout?.(B.slug, round, key, next)).catch(() => toast(t('save_failed')));
+  }
+  function dragShift(el, e) {
+    const cv = $('#canvas'), key = el.dataset.lk, stKey = step().key, from = stepLayout()[key] || { x: 0, y: 0 };
+    const sx = e.clientX, sy = e.clientY;
+    let x = from.x, y = from.y, moved = false;
+    cv.classList.add('dragging');
+    el.classList.add('lifting');
+    const move = ev => {
+      moved ||= Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 3;
+      if (!moved) { return; }
+      const grid = ev.altKey ? 4 : 8;
+      x = snapShift(from.x + (ev.clientX - sx) / view.z, grid);
+      y = snapShift(from.y + (ev.clientY - sy) / view.z, grid);
+      el.style.translate = `${x}px ${y}px`;
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      cv.classList.remove('dragging');
+      el.classList.remove('lifting');
+      if (!moved || step().key !== stKey) { applyLayout(); return; }
+      /* the view stays put under a frame just placed, as after a pan */
+      userMoved = true;
+      putLayout(stKey, withShift(LAYOUT[stKey], key, x, y));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
   function fit() {
     if ($('#form')) { fitForm(); return; }
     const cv = $('#canvas'), board = $('#board');
@@ -975,8 +1037,15 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     view.z = ui.mode === 'real' ? 1 : whole ? Math.min(1, cw / board.offsetWidth) : measure(col);
     board.classList.toggle('col', col);
     cv.style.setProperty('--z', view.z);
-    view.x = Math.max(pad, (cv.clientWidth - board.offsetWidth * view.z) / 2);
-    view.y = pad;
+    /* frames dragged out of the board's own box still fit */
+    applyView();
+    const ext = boardExtent();
+    if (ui.mode !== 'real' && (ext.x0 < 0 || ext.y0 < 0 || ext.w > board.offsetWidth || ext.h > board.offsetHeight)) {
+      view.z = Math.min(view.z, cw / ext.w, col || whole ? Infinity : ch / ext.h);
+      cv.style.setProperty('--z', view.z);
+    }
+    view.x = Math.max(pad, (cv.clientWidth - ext.w * view.z) / 2) - ext.x0 * view.z;
+    view.y = pad - ext.y0 * view.z;
     applyView();
   }
   function zoomAt(cx, cy, factor) {
@@ -1885,18 +1954,20 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     applyView();
     writeUrl();
   }
-  let miniScale = 1;
+  let miniScale = 1, miniAt = { x: 0, y: 0 };
   function renderMini() {
     const mini = $('#mini'), board = $('#board'), cv = $('#canvas');
     if (!mini || !board || !ui.mini) { return; }
-    const bw = board.offsetWidth, bh = board.offsetHeight;
-    if (!bw || !bh) { return; }
+    if (!board.offsetWidth || !board.offsetHeight) { return; }
+    /* the board's box, grown to hold any frame dragged out of it */
+    const ext = boardExtent(), bw = ext.w, bh = ext.h;
+    miniAt = { x: ext.x0, y: ext.y0 };
     const m = miniScale = Math.min(184 / bw, 120 / bh);
     const c = cv.getBoundingClientRect(), b = board.getBoundingClientRect();
-    const toMini = r => ({ x: (r.left - b.left) / view.z * m, y: (r.top - b.top) / view.z * m, w: r.width / view.z * m, h: r.height / view.z * m });
+    const toMini = r => ({ x: ((r.left - b.left) / view.z - ext.x0) * m, y: ((r.top - b.top) / view.z - ext.y0) * m, w: r.width / view.z * m, h: r.height / view.z * m });
     const blocks = frames.map(f => { const q = toMini($('.vp', f.fig).getBoundingClientRect()); return `<i class="mini-f" style="left:${q.x}px;top:${q.y}px;width:${Math.max(2, q.w)}px;height:${Math.max(2, q.h)}px"></i>`; });
     const keys = $$('.grp[data-key]', board).filter(g => g.dataset.key).map(g => { const q = toMini($('.shots', g).getBoundingClientRect()); return `<span class="mini-k" style="left:${q.x}px;top:${q.y}px">${esc(g.dataset.key)}</span>`; });
-    const vx = -view.x / view.z * m, vy = -view.y / view.z * m, vw = c.width / view.z * m, vh = c.height / view.z * m;
+    const vx = (-view.x / view.z - ext.x0) * m, vy = (-view.y / view.z - ext.y0) * m, vw = c.width / view.z * m, vh = c.height / view.z * m;
     const inner = $('.k-mini-in', mini);
     inner.style.width = bw * m + 'px';
     inner.style.height = bh * m + 'px';
@@ -1904,7 +1975,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
   function miniJump(e) {
     const inner = $('#mini .k-mini-in'), r = inner.getBoundingClientRect(), cv = $('#canvas');
-    const bx = (e.clientX - r.left) / miniScale, by = (e.clientY - r.top) / miniScale;
+    const bx = (e.clientX - r.left) / miniScale + miniAt.x, by = (e.clientY - r.top) / miniScale + miniAt.y;
     view.x = cv.clientWidth / 2 - bx * view.z;
     view.y = cv.clientHeight / 2 - by * view.z;
     userMoved = true;
@@ -1962,6 +2033,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (act === 'mini') { toggleMini(); }
     if (act === 'arr') { ui.arr = $('#board')?.classList.contains('col') ? 'row' : 'col'; writeUrl(); if (ui.zoom === 'fit') { fit(); } else { $('#board')?.classList.toggle('col', ui.arr === 'col'); applyView(); } }
     if (act === 'fit') { ui.zoom = 'fit'; writeUrl(); fit(); }
+    if (act === 'rearr') { putLayout(step().key, withoutMode(stepLayout(), ui.mode)); if (ui.zoom === 'fit') { userMoved = false; fit(); } }
     if (act === 'z100') { zoomCenter(1 / view.z); }
     if (act === 'zin') { zoomCenter(1.25); }
     if (act === 'zout') { zoomCenter(0.8); }
@@ -2085,6 +2157,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const styleLayer = ui.tool === 'style' && e.button === 0 && !cv.classList.contains('spacepan') ? e.target.closest('.pinlayer') : null;
     const styleFrame = styleLayer && frames.find(x => x.fig.contains(styleLayer));
     if (styleFrame) { e.preventDefault(); styleDown(styleFrame, e); return; }
+    /* จัดเรียง: an option's header moves its whole column, a frame's caption that one frame */
+    const grip = e.button === 0 && canArrange() && !cv.classList.contains('spacepan') && !e.target.closest('button') ? e.target.closest('#grps .grp-h, #grps figure.k-fr > figcaption') : null;
+    if (grip) { e.preventDefault(); dragShift(grip.closest('[data-lk]'), e); return; }
     const h = e.target.closest('.handle');
     if (h) {
       e.preventDefault();

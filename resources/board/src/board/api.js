@@ -33,6 +33,8 @@ export function KradanStore(boot) {
     boards: panel => call('GET', `boards${panel ? `?panel=${seg(panel)}` : ''}`),
     board: (slug, round) => call('GET', `boards/${seg(slug)}${round ? `?round=${round}` : ''}`),
     pick: (slug, round, step, body) => call('PUT', `boards/${seg(slug)}/rounds/${round}/picks/${seg(step)}`, body),
+    /* จัดเรียง: my frame positions on a step ({} puts them back); any round, nobody else sees them */
+    layout: (slug, round, step, frames) => call('PUT', `boards/${seg(slug)}/rounds/${round}/layout/${seg(step)}`, { frames }),
     comment: (slug, round, body) => call('POST', `boards/${seg(slug)}/rounds/${round}/comments`, body),
     editComment: (id, body) => call('PATCH', `comments/${id}`, { body }),
     deleteComment: id => call('DELETE', `comments/${id}`),

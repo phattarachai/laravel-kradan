@@ -215,6 +215,16 @@ the frame reloads, each person sees their own, and ⌘Z undoes it. It prints in 
 `review.json` lists them under each step's `styles` with `sel`, `text` and `props` (`{from, to}` per property)
 or `move` (`{dx, dy}`).
 
+### จัดเรียง (arranging frames)
+
+Drag an option's header to move its whole column, or a frame's caption to move that one frame, so the screens sit
+side by side the way you want to compare them. A move snaps to 8px (4 with Alt) and is a translate: every frame
+keeps the board's one shared zoom, so sizes stay comparable, and ⌘Z undoes it. Positions are kept per person, per
+round and per step (on the server in `kradan_layouts`; in the local workbench in this browser), separately for each
+view mode, and nobody else sees them. Fit to screen and the minimap include frames moved out of the board's box.
+**จัดเรียงใหม่** in the top bar, shown once something has moved, puts every frame of the step back. Positions are a
+way of looking, not an answer: they never reach the review, `review.json` or the answered count.
+
 ### Present mode
 
 ▶ in the top bar or `F` presents any board full screen, not only a deck: one step at a time and one option at a

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 use Phattarachai\Kradan\Http\Controllers\Api\BoardController;
 use Phattarachai\Kradan\Http\Controllers\Api\CommentController;
 use Phattarachai\Kradan\Http\Controllers\Api\ItemController;
+use Phattarachai\Kradan\Http\Controllers\Api\LayoutController;
 use Phattarachai\Kradan\Http\Controllers\Api\PickController;
 use Phattarachai\Kradan\Http\Controllers\Api\ShareController;
 use Phattarachai\Kradan\Http\Controllers\PageController;
@@ -20,6 +21,8 @@ Route::prefix('api')->name('api.')->group(function (): void {
     Route::post('boards/{slug}/decide', [BoardController::class, 'decide'])->name('boards.decide');
     Route::put('boards/{slug}/rounds/{number}/picks/{step}', [PickController::class, 'update'])
         ->whereNumber('number')->where('step', '.*')->name('picks.update');
+    Route::put('boards/{slug}/rounds/{number}/layout/{step}', [LayoutController::class, 'update'])
+        ->whereNumber('number')->where('step', '.*')->name('layout.update');
     Route::post('boards/{slug}/rounds/{number}/comments', [CommentController::class, 'store'])
         ->whereNumber('number')->name('comments.store');
     Route::post('boards/{slug}/items', [ItemController::class, 'store'])->name('items.store');
