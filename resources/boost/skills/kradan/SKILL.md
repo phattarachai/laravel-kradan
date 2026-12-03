@@ -57,6 +57,9 @@ T188 Manual SO ก่อนยืนยัน · รอบ 2 · https://…/krad
 - `ข้าม` means looked, no preference. `อ่านแล้ว` on a screen step means seen.
 - `📍` is a pin on a spot (option, device, the text under it). `▭` is a boxed area. `✎` is an exact
   string to find and replace in the source; `✎ ลบ “…”` (`delete “…”` in English) means remove that text.
+- `⚙ วิภา: สีหลัก → #1E9C72` is a tweak (a `data-dp-tweaks` lever on the page) set for every option of the
+  step; `⚙ วิภา (B): …` for option B only. Apply the value to the design: it is what that person wants to
+  see, alongside their pick.
 - `ยังไม่มีคนตอบ` means nobody answered that step yet.
 - Users also add things to the board: `🗒` a note, `🖼` an image and `📎` a file (pull saves both under
   `attachments/`, at the path in brackets: open images to look at them), `➚` an arrow at a text, `▭` a box

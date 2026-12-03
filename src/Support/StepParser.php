@@ -13,7 +13,9 @@ use Phattarachai\Kradan\Enums\BoardKind;
  * Reads a design page the way the design skill's workbench does: every
  * `[data-dp-step]` is a step, its `[data-dp-option]`s are the options, and a
  * step's print is its markup plus the screens its `[data-dp-frames]` load.
- * `<body data-k-deck>` makes the board a deck: one step per slide.
+ * `<body data-k-deck>` makes the board a deck: one step per slide. A
+ * `<script type="application/json" data-dp-tweaks>` declares a step's tweaks
+ * (Tweaks): the page's, then the step's own; a step lists them only when it has some.
  */
 final class StepParser
 {
@@ -34,15 +36,16 @@ final class StepParser
         $document = HTMLDocument::createFromString(self::stripHarness($html), LIBXML_NOERROR);
         $steps = [];
         $prints = [];
+        $pageTweaks = $this->tweaks($document, null);
 
         foreach ($document->querySelectorAll('[data-dp-step]') as $element) {
-            $step = $this->step($element, array_column($steps, 'key'));
+            $step = $this->withTweaks($this->step($element, array_column($steps, 'key')), Tweaks::merge($pageTweaks, $this->tweaks($document, $element)));
             $steps[] = $step;
             $prints[$step['key']] = $this->print($document, $element, $read);
         }
 
         if ($steps === [] && $document->body !== null) {
-            $steps[] = $this->wholePage($this->title($document));
+            $steps[] = $this->withTweaks($this->wholePage($this->title($document)), $pageTweaks);
             $prints[$steps[0]['key']] = $this->print($document, $document->body, $read);
         }
 
@@ -60,6 +63,38 @@ final class StepParser
     private function wholePage(string $title): array
     {
         return ['key' => "|{$title}", 'group' => '', 'title' => $title, 'sub' => '', 'kind' => 'screen', 'options' => []];
+    }
+
+    /**
+     * The tweaks declared outside every step (`$step` null), or inside one step.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function tweaks(HTMLDocument $document, ?Element $step): array
+    {
+        $tweaks = [];
+
+        foreach ($document->querySelectorAll('script[data-dp-tweaks]') as $script) {
+            $owner = $script->closest('[data-dp-step]');
+
+            if ($step === null ? $owner === null : $owner?->isSameNode($step) === true) {
+                $tweaks = Tweaks::merge($tweaks, Tweaks::parse((string) $script->textContent));
+            }
+        }
+
+        return $tweaks;
+    }
+
+    /**
+     * @template T of array<string, mixed>
+     *
+     * @param  T  $step
+     * @param  list<array<string, mixed>>  $tweaks
+     * @return T
+     */
+    private function withTweaks(array $step, array $tweaks): array
+    {
+        return $tweaks === [] ? $step : [...$step, 'tweaks' => $tweaks];
     }
 
     private function title(HTMLDocument $document): string

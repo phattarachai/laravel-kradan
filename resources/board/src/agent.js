@@ -18,6 +18,8 @@
  *     highlight {rect|null}      outline an area
  *     measure                    → {width, height, vw, vh, scrollY}
  *     hash {hash}                follow a sibling frame's hash (tap sync)
+ *     tweak {vars, attrs}        set the page's tweaks: custom properties on :root, data-tweak-* on <html>; what an
+ *                                earlier tweak set and this one leaves out goes back → {applied}
  *
  *   frame → board (events, no `re`)
  *     ready {steps, height, url, deck}   on load: the page's steps as the workbench reads them; deck when
@@ -36,6 +38,8 @@
  * origin. It never evaluates anything it receives; text from the board lands through textContent.
  */
 
+import { parseTweaks, mergeTweaks } from './board/tweaks.js';
+
 const OFF = 'data-wb-off';
 const DEFS = 'data-wb-defs';
 const SVG_RESOURCES = new Set(['defs', 'symbol', 'lineargradient', 'radialgradient', 'clippath', 'mask', 'filter', 'pattern', 'title', 'desc']);
@@ -49,6 +53,8 @@ function keptByCrop(el) {
   return /^(SCRIPT|STYLE|LINK|TEMPLATE)$/i.test(el.tagName) || el.hasAttribute('data-dp-keep') || isSvgResources(el);
 }
 const MAX_EDIT = 200;
+const TWEAK_VAR = /^--[A-Za-z0-9_-]{1,64}$/;
+const TWEAK_ATTR = /^data-tweak-[a-z0-9_-]{1,32}$/;
 
 /* the element whose own text sits at a point: what a pin names and what แก้คำ edits */
 export function textTarget(el) {
@@ -95,9 +101,15 @@ function plainText(el) {
   return lines.join('').replace(/\s/g, '').length === flat(el).replace(/\s/g, '').length ? lines.join('\n') : flat(el);
 }
 
+/* the page's tweaks (a data-dp-tweaks script outside every step), or one step's own */
+const tweakScripts = (doc, step) => [...doc.querySelectorAll('script[data-dp-tweaks]')].filter(el => (el.closest('[data-dp-step]') || null) === step);
+const tweaksIn = (doc, step) => tweakScripts(doc, step).reduce((all, el) => mergeTweaks(all, parseTweaks(el.textContent)), []);
+export const pageTweaks = doc => tweaksIn(doc, null);
+
 /* the steps of a review page, read from the same markup as the harness and the workbench */
 export function readSteps(doc) {
   const taken = new Set();
+  const page = pageTweaks(doc);
   return [...doc.querySelectorAll('[data-dp-step]')].map((s, index) => {
     const group = (s.closest('[data-dp-group]')?.dataset.title || s.dataset.group || '').trim();
     const title = (s.dataset.title || '').trim();
@@ -113,18 +125,20 @@ export function readSteps(doc) {
     const opts = [...s.querySelectorAll('[data-dp-option]')];
     const asked = s.dataset.dpForm;
     const form = opts.length > 0 && (asked === undefined ? opts.every(wordsOnly) : asked !== 'off');
+    const tweaks = mergeTweaks(page, tweaksIn(doc, s));
     return {
       index, key, group, title, sub: (s.dataset.sub || '').trim(),
       kind: opts.length ? 'question' : 'screen', form,
       frames: opts.length ? [] : frames(s),
       options: opts.map(o => ({ key: (o.dataset.key || '').trim(), title: (o.dataset.label || '').trim(), trade: (o.dataset.trade || '').trim(), frames: frames(o), ...(form ? { text: plainText(o) } : {}) })),
+      ...(tweaks.length ? { tweaks } : {}),
     };
   });
 }
 
 export function createAgent({ win, doc, parentOrigin }) {
   const parent = win.parent;
-  const state = { target: null, editing: null, mirrorY: null, observer: null, overlay: null };
+  const state = { target: null, editing: null, mirrorY: null, observer: null, overlay: null, tweaked: { vars: new Set(), attrs: new Set() } };
 
   const post = msg => parent.postMessage({ kradan: 1, ...msg }, parentOrigin);
   const emit = (type, data = {}) => post({ type, ...data });
@@ -270,6 +284,20 @@ export function createAgent({ win, doc, parentOrigin }) {
     hash({ hash }) {
       if (typeof hash === 'string' && win.location.hash !== hash) { win.location.hash = hash; }
       return {};
+    },
+
+    /* only custom properties and data-tweak-* attributes, values as text: nothing here can run */
+    tweak({ vars, attrs }) {
+      const root = doc.documentElement;
+      if (!root) { return { applied: 0 }; }
+      const pick = (o, ok) => Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => ok.test(k) && typeof v === 'string' && v.length <= 200);
+      const v = pick(vars, TWEAK_VAR), a = pick(attrs, TWEAK_ATTR);
+      state.tweaked.vars.forEach(k => { if (!v.some(([x]) => x === k)) { root.style.removeProperty(k); } });
+      state.tweaked.attrs.forEach(k => { if (!a.some(([x]) => x === k)) { root.removeAttribute(k); } });
+      v.forEach(([k, val]) => root.style.setProperty(k, val));
+      a.forEach(([k, val]) => root.setAttribute(k, val));
+      state.tweaked = { vars: new Set(v.map(([k]) => k)), attrs: new Set(a.map(([k]) => k)) };
+      return { applied: v.length + a.length };
     },
   };
 

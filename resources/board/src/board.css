@@ -249,6 +249,38 @@ figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none
 .k-seen .k-pickers { margin-left: auto; }
 .ro .k-opt, .ro .k-seen, .k-opt:has(input:disabled), .k-seen:has(input:disabled) { cursor: default; }
 .k-hr { border-top: 1px solid var(--line); }
+/* ปรับ: the step's tweaks under its options */
+.k-tweaks { display: flex; flex-direction: column; gap: 12px; }
+.k-twh { font-size: 12px; font-weight: 600; color: var(--mute); }
+.k-twscope { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mute); margin-top: -4px; }
+.k-twnote { font-size: 12px; color: var(--k-accent); margin-top: -6px; }
+.k-tw { display: flex; flex-direction: column; gap: 6px; }
+.k-twl { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 24px; }
+.k-twl .lb { font-weight: 500; }
+.k-twl .v { color: var(--mute); margin-left: auto; font-size: 12px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-twreset { width: 24px; height: 24px; border: 0; background: none; border-radius: 6px; display: grid; place-items: center; color: var(--mute); padding: 0; flex: none; }
+.k-twreset svg { width: 14px; height: 14px; }
+.k-twreset:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.k-twreset:disabled { visibility: hidden; }
+.k-twown { font-size: 12px; color: var(--mute); }
+.k-seg { display: inline-flex; flex-wrap: wrap; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
+.k-seg button { border: 0; background: none; border-radius: 6px; padding: 3px 10px; font-size: 13px; color: var(--mute); min-width: 28px; }
+.k-seg button[aria-pressed="true"] { background: #fff; color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.k-seg button:disabled { cursor: default; }
+.k-sws { display: flex; flex-wrap: wrap; gap: 6px; }
+.k-sw { width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(0,0,0,.12); background: var(--c); padding: 0; box-shadow: inset 0 0 0 2px #fff; }
+.k-sw[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; }
+.k-sw:disabled { cursor: default; }
+.k-twcolor { width: 44px; height: 28px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: #fff; }
+.k-range { width: 100%; accent-color: var(--k-accent); }
+.k-switch { position: relative; display: inline-block; width: 36px; height: 20px; cursor: pointer; }
+.k-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.k-switch span { position: absolute; inset: 0; background: #d1d5db; border-radius: 999px; transition: background .12s; }
+.k-switch span::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .12s; }
+.k-switch input:checked + span { background: var(--k-accent); }
+.k-switch input:checked + span::after { transform: translateX(16px); }
+.k-switch input:focus-visible + span { outline: 2px solid var(--k-accent); outline-offset: 2px; }
+.k-switch:has(input:disabled) { cursor: default; opacity: .6; }
 .k-lab { font-size: 12px; color: var(--mute); }
 .k-thread { display: flex; flex-direction: column; gap: 14px; }
 .k-thread:empty { display: none; }

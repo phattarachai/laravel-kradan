@@ -1,5 +1,7 @@
 /* Every string the board shows. Thai is the default; `locale: "en"` in the boot payload switches. */
 const th = {
+  tweaks: 'ปรับ', tweak_scope: 'ใช้กับ', tweak_all: 'ทุกแบบ', tweak_only: 'เฉพาะแบบ {k}', tweak_reset: 'กลับเป็นค่าเดิม', tweak_on: 'เปิด', tweak_off: 'ปิด', tweak_own: 'แบบ {k}: {v}',
+  tweak_only_sub: 'ค่าที่ปรับตอนนี้ใช้กับแบบ {k} อย่างเดียว', tweak_free: 'เลือกสีเอง',
   side: 'รายการข้อ', panel: 'ตัวเลือกและความเห็น', prev: 'ก่อนหน้า', next: 'ถัดไป',
   mode_options: 'เทียบแบบ', mode_sizes: 'เทียบขนาดจอ', mode_real: 'ขนาดจริง ลากขอบขวาปรับความกว้าง', mode_real_short: 'ขนาดจริง',
   view_menu: 'มุมมองและขนาดจอ', view_mode: 'มุมมอง', view_device: 'ขนาดจอ',
@@ -48,6 +50,8 @@ const th = {
 };
 
 const en = {
+  tweaks: 'Tweaks', tweak_scope: 'Apply to', tweak_all: 'All options', tweak_only: 'Only option {k}', tweak_reset: 'Back to default', tweak_on: 'on', tweak_off: 'off', tweak_own: 'Option {k}: {v}',
+  tweak_only_sub: 'Changes here apply to option {k} only', tweak_free: 'Pick a colour',
   side: 'Steps', panel: 'Options and comments', prev: 'Previous', next: 'Next',
   mode_options: 'Compare options', mode_sizes: 'Compare screen sizes', mode_real: 'Real size, drag the right edge to resize', mode_real_short: 'Real size',
   view_menu: 'View and screen size', view_mode: 'View', view_device: 'Screen',

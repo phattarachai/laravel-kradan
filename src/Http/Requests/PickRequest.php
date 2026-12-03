@@ -15,6 +15,7 @@ final class PickRequest extends FormRequest
             'options' => ['present', 'array', 'max:50'],
             'options.*' => ['string', 'max:64'],
             'seen' => ['sometimes', 'boolean'],
+            'tweaks' => ['sometimes', 'nullable', 'array'],
         ];
     }
 }

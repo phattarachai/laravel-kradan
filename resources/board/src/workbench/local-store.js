@@ -5,7 +5,7 @@
  *   ../index.json (every review page), localStorage (answers, in the old wb:* keys) and pages.php (uploads).
  * One local user; no presence, no decide.
  */
-import { readSteps } from '../agent.js';
+import { readSteps, pageTweaks } from '../agent.js';
 import { reviewLocal } from '../board/export.js';
 import { ME, upgrade, emptyState, syncNotes, createMapper, toPayload, setPick, addComment, editComment, deleteComment, answered, reviewJson, fromReviewJson } from './state.js';
 
@@ -38,7 +38,8 @@ export async function readPage(raw, pageUrl, { parse, fetchText }) {
   steps.forEach((s, i) => { prints[s.key] = printOf(els[i]); delete s.index; });
   /* a page without data-dp-step is one screen step, as StepParser makes it */
   if (!steps.length) {
-    steps = [{ key: `|${title}`, group: '', title, sub: '', kind: 'screen', frames: [], options: [] }];
+    const tweaks = pageTweaks(doc);
+    steps = [{ key: `|${title}`, group: '', title, sub: '', kind: 'screen', frames: [], options: [], ...(tweaks.length ? { tweaks } : {}) }];
     prints[steps[0].key] = doc.body ? printOf(doc.body) : '';
   }
   return { html, title, steps, prints };
@@ -122,7 +123,7 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
   }
   function saveSum(s) {
     const r = ROUNDS.at(-1), marked = new Set(items().filter(it => !it.draft).map(it => it.step));
-    const done = latest.steps.filter((st, i) => answered(s, i + 1) || marked.has(st.key)).length;
+    const done = latest.steps.filter((st, i) => answered(s, i + 1, st) || marked.has(st.key)).length;
     const sum = get(`wb:sum:${PATH}`);
     set(`wb:sum:${PATH}`, { title: r.title, done, total: latest.steps.length, sentAt: sum?.title === r.title ? sum.sentAt || '' : '' });
   }

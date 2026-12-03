@@ -15,6 +15,7 @@ use Override;
  * @property string $user_id
  * @property list<string> $options
  * @property bool $seen
+ * @property array<string, array<string, mixed>>|null $tweaks
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -23,7 +24,7 @@ final class Pick extends KradanModel
     protected $table = 'kradan_picks';
 
     /** @var list<string> */
-    protected $fillable = ['round_id', 'step_key', 'user_id', 'options', 'seen'];
+    protected $fillable = ['round_id', 'step_key', 'user_id', 'options', 'seen', 'tweaks'];
 
     /** @return BelongsTo<Round, $this> */
     public function round(): BelongsTo
@@ -38,6 +39,7 @@ final class Pick extends KradanModel
         return [
             'options' => 'array',
             'seen' => 'boolean',
+            'tweaks' => 'array',
         ];
     }
 }
