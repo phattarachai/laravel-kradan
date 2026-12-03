@@ -51,6 +51,8 @@ T188 Manual SO ก่อนยืนยัน · รอบ 2 · https://…/krad
       ↳ สมชาย: เห็นด้วย
    📍1 สมชาย (A, desktop) “ยืนยัน”: ปุ่มนี้ควรเป็นสีแดง
    ✎ วิภา (A): “ส่งคำสั่งซื้อ” → “ยืนยันคำสั่งซื้อ”
+   ◐ วิภา (A, desktop): “เล่างานให้เราฟัง” font-size 17 → 19px
+   ↔ วิภา (A, desktop): “sticky note” ย้าย +24, −12
 ```
 
 - Every option lists who picked it. It is a discussion, not a vote: weigh the comments and who wrote them.
@@ -60,6 +62,10 @@ T188 Manual SO ก่อนยืนยัน · รอบ 2 · https://…/krad
 - `⚙ วิภา: สีหลัก → #1E9C72` is a tweak (a `data-dp-tweaks` lever on the page) set for every option of the
   step; `⚙ วิภา (B): …` for option B only. Apply the value to the design: it is what that person wants to
   see, alongside their pick.
+- `◐` is a restyle of one element (the จัดวาง tool): each `property from → to` is the value that person wants;
+  colours are the page's own `var(--…)`. `↔ … ย้าย +24, −12` (`moved` in English) nudged it right 24px and up
+  12px. Make the same change in the source: `review.json` gives the element's CSS path (`style.sel`) and its
+  first words (`style.text`) under the step's `styles`.
 - `ยังไม่มีคนตอบ` means nobody answered that step yet.
 - Users also add things to the board: `🗒` a note, `🖼` an image and `📎` a file (pull saves both under
   `attachments/`, at the path in brackets: open images to look at them), `➚` an arrow at a text, `▭` a box

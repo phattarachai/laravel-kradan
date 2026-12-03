@@ -5,6 +5,7 @@
  *   - undo a delete creates the item again; the new id replaces the old one everywhere in the stack
  *   - undo a patch (a move, a colour, a note) writes the fields as they were
  * ops: { create(fields) → item, patch(id, fields), remove(id) }. A write that fails (the item is gone) drops its entry.
+ * Anything else the board undoes (a จัดวาง restyle or move) records its own pair: record.fn(undo, redo).
  */
 const LIMIT = 100;
 
@@ -42,9 +43,11 @@ export function createUndo(ops, onChange = () => {}) {
     remove: it => push({ type: 'del', h: handle(it.id), fields: fieldsOf(it) }),
     /* before and after hold only the fields that changed */
     patch: (it, before, after) => push({ type: 'patch', h: handle(it.id), before, after }),
+    fn: (undo, redo) => push({ type: 'fn', undo, redo }),
   };
 
   async function apply(entry, back) {
+    if (entry.type === 'fn') { return back ? entry.undo() : entry.redo(); }
     const { h } = entry;
     const make = async () => { const it = await ops.create(entry.fields); rehome(h, it.id); };
     if (entry.type === 'add') { return back ? ops.remove(h.id) : make(); }

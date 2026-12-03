@@ -199,6 +199,22 @@ and prints under its step in the review, `⚙ วิภา: สีหลัก �
 option; `review.json` lists them under each step's `tweaks`. A value left at its default prints nothing. A page
 without `data-dp-tweaks` behaves as before.
 
+### จัดวาง (layout)
+
+The **จัดวาง** tool (`L`) restyles one element of a frame without touching the page's source. Click an element
+to select it (↑ in the panel selects the box around it); the panel shows its font size, weight, text and
+background colour, spacing (margin, padding, gap), width and alignment. Colours come only from the custom
+properties the page declares on `:root`, `html` or `body`, so a change stays inside the project's palette; a page
+that declares none gets no colour controls. Drag the element, or press the arrow keys, to nudge it: a `translate`
+in 4px steps (8px with Shift), so nothing around it reflows. Nothing is added or removed.
+
+Each change is kept per person like a ✎ text edit: a comment on the step with the option, device and frame, the
+element's CSS path and first words, and the property with its value before and after. It is applied again when
+the frame reloads, each person sees their own, and ⌘Z undoes it. It prints in the review as
+`◐ วิภา (A, desktop): “เล่างานให้เราฟัง” font-size 17 → 19px` and `↔ วิภา (A, desktop): “sticky note” ย้าย +24, −12`;
+`review.json` lists them under each step's `styles` with `sel`, `text` and `props` (`{from, to}` per property)
+or `move` (`{dx, dy}`).
+
 ## Decks
 
 A deck is a page whose `<body>` has `data-k-deck`. Each `<section data-dp-step data-title="…">` is one slide on a

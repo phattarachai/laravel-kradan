@@ -13,7 +13,7 @@ final class CommentRequest extends FormRequest
     {
         return [
             'step' => ['required', 'string', 'max:512'],
-            'body' => ['required_without:edit', 'nullable', 'string', 'max:5000'],
+            'body' => ['required_without_all:edit,style', 'nullable', 'string', 'max:5000'],
             'parent_id' => ['nullable', 'integer', 'prohibits:item_id'],
             'item_id' => ['nullable', 'integer'],
             'pin' => ['nullable', 'array'],
@@ -31,6 +31,11 @@ final class CommentRequest extends FormRequest
             'edit' => ['nullable', 'array'],
             'edit.from' => ['required_with:edit', 'string', 'max:2000'],
             'edit.to' => ['present_with:edit', 'nullable', 'string', 'max:2000'],
+            'style' => ['nullable', 'array', 'prohibits:edit'],
+            'style.sel' => ['required_with:style', 'string', 'max:500'],
+            'style.text' => ['nullable', 'string', 'max:2000'],
+            'style.props' => ['nullable', 'array', 'max:20'],
+            'style.move' => ['nullable', 'array'],
         ];
     }
 }

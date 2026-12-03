@@ -161,8 +161,8 @@ function pick(b, r, step, uid, options, seen, mins = 0, tweaks = undefined) {
   if (!options.length && !seen && !kept) { delete b.picks[r.number][k]; return; }
   b.picks[r.number][k] = { step, user: userOf(uid), options, seen, ...(kept ? { tweaks: kept } : {}), updated_at: minsAgo(mins) };
 }
-function comment(b, r, { step, body, parent_id = null, item_id = null, pin = null, edit = null, user, mins = 0 }) {
-  const c = { id: ++commentSeq, round: r.number, step, parent_id, item_id, user: userOf(user), body: body || '', pin, edit, created_at: minsAgo(mins), updated_at: minsAgo(mins), deleted: false };
+function comment(b, r, { step, body, parent_id = null, item_id = null, pin = null, edit = null, style = null, user, mins = 0 }) {
+  const c = { id: ++commentSeq, round: r.number, step, parent_id, item_id, user: userOf(user), body: body || '', pin, edit, style, created_at: minsAgo(mins), updated_at: minsAgo(mins), deleted: false };
   b.comments.push(c);
   touch(b);
   return c;
@@ -381,9 +381,9 @@ async function api(req, res, url, me) {
     if (!r) { return sendJson(res, 404, {}); }
     if (r !== b.rounds.at(-1)) { return sendJson(res, 409, { message: 'read only' }); }
     const body = await readBody(req);
-    if (!body?.step || (!String(body.body || '').trim() && !body.edit)) { return sendJson(res, 422, { message: 'body required' }); }
+    if (!body?.step || (!String(body.body || '').trim() && !body.edit && !body.style)) { return sendJson(res, 422, { message: 'body required' }); }
     const parent = body.parent_id ? b.comments.find(c => c.id === +body.parent_id) : null;
-    const c = comment(b, r, { step: body.step, body: String(body.body || ''), parent_id: parent ? (parent.parent_id || parent.id) : null, item_id: body.item_id ? +body.item_id : null, pin: body.pin || null, edit: body.edit || null, user: me });
+    const c = comment(b, r, { step: body.step, body: String(body.body || ''), parent_id: parent ? (parent.parent_id || parent.id) : null, item_id: body.item_id ? +body.item_id : null, pin: body.pin || null, edit: body.edit || null, style: body.style || null, user: me });
     return sendJson(res, 201, { ...commentOut(c, me), replies: [] });
   }
   if ((m = p.match(/^comments\/(\d+)$/)) && (req.method === 'PATCH' || req.method === 'DELETE')) {

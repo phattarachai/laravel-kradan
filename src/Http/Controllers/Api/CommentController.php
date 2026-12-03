@@ -17,6 +17,7 @@ use Phattarachai\Kradan\Models\Item;
 use Phattarachai\Kradan\Models\Round;
 use Phattarachai\Kradan\Support\ActivityLog;
 use Phattarachai\Kradan\Support\BoardPresenter;
+use Phattarachai\Kradan\Support\Styles;
 
 final readonly class CommentController
 {
@@ -37,6 +38,7 @@ final readonly class CommentController
 
         $parentId = $this->parentId($round, $step, $request->validated('parent_id'));
         $threadStart = $parentId === null && $itemId === null;
+        $style = $threadStart ? $this->style($request->validated('style')) : null;
         $comment = Comment::query()->create([
             'round_id' => $round->id,
             'step_key' => $step,
@@ -46,6 +48,7 @@ final readonly class CommentController
             'body' => (string) ($request->validated('body') ?? ''),
             'pin' => $threadStart ? $request->validated('pin') : null,
             'edit' => $threadStart ? $this->edit($request->validated('edit')) : null,
+            'style' => $style,
         ]);
 
         $this->activity->record($board, $this->action($comment), $this->userId(), $round, ['step' => $step, 'comment' => $comment->id]);
@@ -118,10 +121,28 @@ final readonly class CommentController
         return $edit === null ? null : ['from' => $edit['from'], 'to' => (string) ($edit['to'] ?? '')];
     }
 
+    /**
+     * A restyle or a move as Styles keeps it; one that keeps nothing is refused, so it never lands as an empty comment.
+     *
+     * @return array{sel: string, text: string, props?: array<string, array{from: string, to: string}>, move?: array{dx: int, dy: int}}|null
+     */
+    private function style(mixed $style): ?array
+    {
+        if ($style === null) {
+            return null;
+        }
+
+        $clean = Styles::clean($style);
+
+        throw_if($clean === null, ValidationException::withMessages(['style' => trans('kradan::ui.style_invalid')]));
+
+        return $clean;
+    }
+
     private function action(Comment $comment): ActivityAction
     {
         return match (true) {
-            $comment->edit !== null => ActivityAction::Edit,
+            $comment->edit !== null, $comment->style !== null => ActivityAction::Edit,
             $comment->pin !== null => ActivityAction::Pin,
             default => ActivityAction::Comment,
         };

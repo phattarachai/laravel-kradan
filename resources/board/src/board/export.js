@@ -3,10 +3,11 @@
  * The workbench's LocalStore uses it; tests/Fixtures/export holds the case both sides are checked against.
  */
 import { tweakLines } from './tweaks.js';
+import { styleMark, styleWords } from './styles.js';
 
 const WORDS = {
-  th: { round: 'รอบ {n}', skip: 'ข้าม', read: 'อ่านแล้ว', no_answer: 'ยังไม่มีคนตอบ', removed: 'ลบ', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้', on: 'เปิด', off: 'ปิด' },
-  en: { round: 'round {n}', skip: 'skip', read: 'read', no_answer: 'no answer yet', removed: 'delete', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near', on: 'on', off: 'off' },
+  th: { round: 'รอบ {n}', skip: 'ข้าม', read: 'อ่านแล้ว', no_answer: 'ยังไม่มีคนตอบ', removed: 'ลบ', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้', on: 'เปิด', off: 'ปิด', moved: 'ย้าย' },
+  en: { round: 'round {n}', skip: 'skip', read: 'read', no_answer: 'no answer yet', removed: 'delete', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near', on: 'on', off: 'off', moved: 'moved' },
 };
 const INDENT = '   ';
 
@@ -46,6 +47,8 @@ export function bare(it, replied = false) {
   return ['rect', 'ellipse'].includes(it.kind) && !(it.texts || []).length;
 }
 /* by time, comments before items at the same moment, then by id */
+/* a pin or a box: a place with a note, not an edit or a restyle that also carries a pin */
+const isPin = c => !!c.pin && !c.edit && !c.style;
 const order = (at, type, id) => `${String(Date.parse(at || '') || 0).padStart(15, '0')}|${type}|${String(id).padStart(12, '0')}`;
 
 export function exportMd({ board, round, picks = [], comments = [], items = [], locale = 'th' }) {
@@ -53,7 +56,7 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
   const name = u => u?.name ?? '';
   const top = comments.filter(c => !c.parent_id && !c.item_id);
   /* pins are numbered across the round, in the order they were written */
-  const pinNo = new Map(top.filter(c => c.pin && !c.edit).sort((a, b) => a.id - b.id).map((c, i) => [c.id, i + 1]));
+  const pinNo = new Map(top.filter(isPin).sort((a, b) => a.id - b.id).map((c, i) => [c.id, i + 1]));
   const shown = items.filter(it => (it.round ?? round.number) <= round.number && !bare(it, comments.some(c => c.item_id === it.id)));
 
   function answer(step) {
@@ -67,6 +70,8 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
   }
   function commentLine(c) {
     const who = name(c.user);
+    /* ◐ who (A, desktop): “words” font-size 17 → 19px, ↔ … ย้าย +24, −12 */
+    if (c.style) { return `${styleMark(c.style)} ${who}${where(c.pin?.option, c.pin?.device)}:${quoted(c.style.text || null)} ${styleWords(c.style, w.moved)}`; }
     if (c.edit) {
       const body = String(c.body || '').trim() === '' ? '' : `: ${c.body}`;
       return `✎ ${who}${where(c.pin?.option)}: ${editWords(c.edit, w.removed)}${body}`;
@@ -126,9 +131,9 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
  * added; a ภาพรวม note saved before the box was removed at the end, and the compact "Q1:A+B  Q2:ข้าม" line last.
  */
 const LOCAL = {
-  th: { all: 'ทั้งหมด', removed: 'ลบ', skip: 'ข้าม', read: 'อ่านแล้ว', overall: 'Overall', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้', on: 'เปิด', off: 'ปิด',
+  th: { all: 'ทั้งหมด', removed: 'ลบ', skip: 'ข้าม', read: 'อ่านแล้ว', overall: 'Overall', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้', on: 'เปิด', off: 'ปิด', moved: 'ย้าย',
     dev: { desktop: 'เดสก์ท็อป', laptop: 'โน้ตบุ๊ก', tablet: 'แท็บเล็ต', phone: 'มือถือ', custom: 'กว้าง' } },
-  en: { all: 'all', removed: 'delete', skip: 'skip', read: 'read', overall: 'Overall', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near', on: 'on', off: 'off',
+  en: { all: 'all', removed: 'delete', skip: 'skip', read: 'read', overall: 'Overall', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near', on: 'on', off: 'off', moved: 'moved',
     dev: { desktop: 'desktop', laptop: 'laptop', tablet: 'tablet', phone: 'phone', custom: 'width' } },
 };
 
@@ -161,16 +166,18 @@ export function reviewLocal({ title, steps = [], picks = [], comments = [], item
   function details(s) {
     const key = s.key;
     const top = comments.filter(c => c.step === key && !c.parent_id && !c.item_id);
-    const pins = top.filter(c => c.pin && !c.edit).sort((a, b) => a.id - b.id);
+    const pins = top.filter(isPin).sort((a, b) => a.id - b.id);
     return [
       /* ⚙ สีหลัก → #1E9C72, ⚙ B สีหลัก → … for an override of one option */
       ...tweakLines(s.tweaks || [], mine(key).tweaks, (s.options || []).map(o => o.key), w).map(l => `⚙ ${l.option ? `${l.option} ` : ''}${l.label} → ${l.text}`),
-      ...top.filter(c => !c.pin && !c.edit).flatMap(c => noteLines(c.body)),
+      ...top.filter(c => !c.pin && !c.edit && !c.style).flatMap(c => noteLines(c.body)),
       ...pins.map((c, i) => {
         const p = c.pin, said = p.box ? q((p.box.texts || []).slice(0, 3)) : p.text ? q([p.text]) : '';
         return `${p.box ? '▭' : '📍'}${i + 1} ${at(p.option, p.device, p.src, said)}: ${c.body}`;
       }),
       ...top.filter(c => c.edit).map(c => `✎ ${at(c.pin?.option, c.pin?.device, c.pin?.src)}: ${editWords(c.edit, w.removed)}`),
+      /* ◐ A “เล่างานให้เราฟัง” font-size 17 → 19px, ↔ A “sticky note” ย้าย +24, −12 */
+      ...top.filter(c => c.style).map(c => [styleMark(c.style), at(c.pin?.option, c.pin?.device, c.pin?.src, c.style.text ? q([c.style.text]) : ''), styleWords(c.style, w.moved)].filter(Boolean).join(' ')),
       ...items.filter(it => it.step === key && !it.draft && !it.pending && !bare(it)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
         .flatMap(it => block('', itemLine(it))),
     ];

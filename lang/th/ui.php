@@ -10,6 +10,8 @@ return [
     'removed' => 'ลบ',
     'tweak_on' => 'เปิด',
     'tweak_off' => 'ปิด',
+    'style_moved' => 'ย้าย',
+    'style_invalid' => 'จัดวางไม่ได้: ไม่มีอะไรเปลี่ยน',
     'unknown_user' => 'ผู้ใช้ #:id',
     'round_readonly' => 'รอบนี้เป็นรอบเก่า ดูได้อย่างเดียว',
     'picks_locked' => 'กระดานนี้ตัดสินใจแล้ว เลือกเพิ่มไม่ได้',

@@ -10,6 +10,8 @@ return [
     'removed' => 'delete',
     'tweak_on' => 'on',
     'tweak_off' => 'off',
+    'style_moved' => 'moved',
+    'style_invalid' => 'Nothing to restyle',
     'unknown_user' => 'User #:id',
     'round_readonly' => 'This is an earlier round and is read-only.',
     'picks_locked' => 'This board is decided; picks are locked.',

@@ -283,6 +283,12 @@ final class ReviewBuilder
     {
         $name = $this->name($comment->user_id);
 
+        if ($comment->style !== null) {
+            $where = $this->where($comment->pin['option'] ?? null, $comment->pin['device'] ?? null);
+
+            return Styles::mark($comment->style)." {$name}{$where}:{$this->quoted($comment->style['text'] ?? null)} ".Styles::words($comment->style);
+        }
+
         if ($comment->edit !== null) {
             $where = $this->where($comment->pin['option'] ?? null);
             $body = trim($comment->body) === '' ? '' : ": {$comment->body}";
@@ -348,12 +354,20 @@ final class ReviewBuilder
     }
 
     /**
+     * A pin or a box: a place on a frame with a note, not an edit or a restyle that also carries one.
+     */
+    private static function isPin(Comment $comment): bool
+    {
+        return $comment->pin !== null && $comment->edit === null && $comment->style === null;
+    }
+
+    /**
      * @return array<int, int>
      */
     private function numberPins(): array
     {
         return $this->comments
-            ->filter(fn (Comment $comment): bool => $comment->pin !== null && $comment->edit === null)
+            ->filter(fn (Comment $comment): bool => self::isPin($comment))
             ->values()
             ->mapWithKeys(fn (Comment $comment, int $i): array => [$comment->id => $i + 1])
             ->all();
@@ -395,8 +409,9 @@ final class ReviewBuilder
             'seen' => $picks->contains(fn (Pick $pick): bool => $pick->seen),
             'note' => '',
             'comments' => $comments->whereNull('pin')->whereNull('edit')->values()->map($this->jsonComment(...))->all(),
-            'pins' => $comments->filter(fn (Comment $c): bool => $c->pin !== null && $c->edit === null)->values()->map(fn (Comment $c): array => [...$this->jsonComment($c), 'no' => $this->pinNumbers[$c->id]])->all(),
+            'pins' => $comments->filter(fn (Comment $c): bool => self::isPin($c))->values()->map(fn (Comment $c): array => [...$this->jsonComment($c), 'no' => $this->pinNumbers[$c->id]])->all(),
             'edits' => $comments->filter(fn (Comment $c): bool => $c->edit !== null)->values()->map($this->jsonComment(...))->all(),
+            'styles' => $comments->filter(fn (Comment $c): bool => $c->style !== null)->values()->map($this->jsonComment(...))->all(),
             'items' => $this->items->where('step_key', $step['key'])->values()->map($this->jsonItem(...))->all(),
             'tweaks' => $this->stepTweaks($step)->all(),
         ];
@@ -413,6 +428,7 @@ final class ReviewBuilder
             'body' => $comment->body,
             'pin' => $comment->pin,
             'edit' => $comment->edit,
+            'style' => $comment->style,
             'at' => $comment->created_at?->toIso8601String(),
             'replies' => $comment->replies->map(fn (Comment $reply): array => [
                 'id' => $reply->id,

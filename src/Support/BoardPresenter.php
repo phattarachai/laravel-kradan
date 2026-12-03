@@ -165,6 +165,7 @@ final readonly class BoardPresenter
             'body' => $comment->body,
             'pin' => $comment->pin,
             'edit' => $comment->edit,
+            'style' => $comment->style,
             'created_at' => $comment->created_at?->toIso8601String(),
             'updated_at' => $comment->updated_at?->toIso8601String(),
             ...($comment->parent_id === null ? ['replies' => $comment->replies->map(fn (Comment $reply): array => $this->comment($reply, $user))->values()->all()] : []),
