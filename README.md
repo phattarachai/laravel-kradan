@@ -168,6 +168,37 @@ The board shows each step or option cropped out of the page, with everything aro
 that only holds shared resources (gradients, symbols, clip paths, masks) stays rendered, so `fill="url(#id)"` still
 paints; mark any other shared element `data-dp-keep` to keep it through the crop.
 
+### Tweaks
+
+A page can give the reviewer a few live levers instead of an option for every colour or spacing. Put a JSON
+list in a `data-dp-tweaks` script: outside every step for the whole page, or inside one step for that step. A
+step's entry replaces the page's entry with the same `key` and adds the rest.
+
+```html
+<script type="application/json" data-dp-tweaks>[
+  {"key": "accent", "label": "สีหลัก", "type": "color", "options": ["#36407A", "#1E9C72"], "default": "#36407A", "apply": "var:--accent"},
+  {"key": "density", "label": "ความแน่น", "type": "enum", "options": ["compact", "cozy"], "default": "cozy", "apply": "attr"},
+  {"key": "radius", "label": "มุมโค้ง", "type": "range", "min": 0, "max": 24, "step": 2, "unit": "px", "default": 8, "apply": "var:--radius"},
+  {"key": "variant", "type": "enum", "options": ["A", "B"], "apply": "query"}
+]</script>
+```
+
+| Field | Meaning |
+|---|---|
+| `key` | Letters, digits, `-` and `_`, starting with a letter. Names the attribute and the query parameter. |
+| `label` | What the panel and the review call it. Defaults to `key`. |
+| `type` | `color` (swatches from `options`; a free picker when there are none), `enum` (`options` required), `boolean` or `range` (`min`, `max`, `step`, optional `unit`). |
+| `default` | The page's own look. Defaults to the first option, `false`, `min`, or `#000000` for a free colour. |
+| `apply` | `var:--name` sets that custom property on the frame's `:root`. `attr` (the default) sets `data-tweak-<key>="<value>"` on the frame's `<html>`, so page CSS can branch on it. `query` adds `?<key>=<value>` to the step's `[data-dp-frames]` and reloads them. |
+
+The board shows the levers in a **ปรับ** section under the step's options. A change goes to every option of the
+step, so the options are compared fairly; on a question, **ใช้กับ** switches a change to one option only. Values
+are kept per person and step next to the picks, and apply to live frames and crops alike. A custom property or a
+query parameter is only set off its default; the attribute is always there. A changed value counts as an answer
+and prints under its step in the review, `⚙ วิภา: สีหลัก → #1E9C72` or `⚙ วิภา (B): ความแน่น → compact` for one
+option; `review.json` lists them under each step's `tweaks`. A value left at its default prints nothing. A page
+without `data-dp-tweaks` behaves as before.
+
 ## Decks
 
 A deck is a page whose `<body>` has `data-k-deck`. Each `<section data-dp-step data-title="…">` is one slide on a

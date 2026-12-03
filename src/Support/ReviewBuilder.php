@@ -67,7 +67,7 @@ final class ReviewBuilder
             $group = $step['group'];
             $answer = $this->answer($step);
             $lines[] = ($index + 1).". {$step['title']}".($answer === '' ? '' : " → {$answer}");
-            array_push($lines, ...$this->details($step['key']));
+            array_push($lines, ...$this->tweakLines($step), ...$this->details($step['key']));
         }
 
         return implode("\n", $lines)."\n";
@@ -146,6 +146,37 @@ final class ReviewBuilder
             ->when($seen !== [], fn (Collection $parts): Collection => $parts->push(Kradan::trans('skip').': '.implode(', ', $seen)));
 
         return $parts->isEmpty() ? Kradan::trans('no_answer') : $parts->implode(' · ');
+    }
+
+    /**
+     * ⚙ who (B): สีหลัก → #1E9C72, each person's changed tweaks in the order they first answered, before the thread.
+     *
+     * @param  array<string, mixed>  $step
+     * @return list<string>
+     */
+    private function tweakLines(array $step): array
+    {
+        return $this->stepTweaks($step)
+            ->map(fn (array $line): string => self::INDENT."⚙ {$line['user']}{$this->where($line['option'])}: {$line['label']} → {$line['text']}")
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $step
+     * @return Collection<int, array{user: string, option: ?string, key: string, label: string, value: mixed, text: string}>
+     */
+    private function stepTweaks(array $step): Collection
+    {
+        if (($step['tweaks'] ?? []) === []) {
+            return collect();
+        }
+
+        return $this->picks->where('step_key', $step['key'])
+            ->flatMap(fn (Pick $pick): array => array_map(
+                fn (array $line): array => ['user' => $this->name($pick->user_id), ...$line],
+                Tweaks::lines($step['tweaks'], $pick->tweaks ?? [], array_column($step['options'], 'key')),
+            ))
+            ->values();
     }
 
     /**
@@ -367,6 +398,7 @@ final class ReviewBuilder
             'pins' => $comments->filter(fn (Comment $c): bool => $c->pin !== null && $c->edit === null)->values()->map(fn (Comment $c): array => [...$this->jsonComment($c), 'no' => $this->pinNumbers[$c->id]])->all(),
             'edits' => $comments->filter(fn (Comment $c): bool => $c->edit !== null)->values()->map($this->jsonComment(...))->all(),
             'items' => $this->items->where('step_key', $step['key'])->values()->map($this->jsonItem(...))->all(),
+            'tweaks' => $this->stepTweaks($step)->all(),
         ];
     }
 

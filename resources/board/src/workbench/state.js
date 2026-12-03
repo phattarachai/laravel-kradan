@@ -3,16 +3,19 @@
  * (`wb:<page path>:<data-dp title>`), so the answers carry over and the old index.html can still read them:
  *
  *   { picks: {n: [keys]}, notes: {n: text}, pins: [{type: 'pin'|'box', step: n, key, dev, crop, src, x, y, w?, h?,
- *     texts?, text, id, no, note}], edits: [{step: n, key, dev, crop, src, id, from, to}], seen: {n: true}, overall }
+ *     texts?, text, id, no, note}], edits: [{step: n, key, dev, crop, src, id, from, to}], seen: {n: true}, overall,
+ *     tweaks: {n: {'*': {key: value}, <option>: {key: value}}} }
  *
  * Version 2 adds `comments` (every free comment, so a step can hold more than one) and keeps `notes` as their
  * joined text. Steps are numbered from 1, as before; the board's step keys map to them through the round's steps.
  * Everything here is pure, so node tests it without a browser.
  */
+import { cleanTweaks, tweakLines } from '../board/tweaks.js';
+
 export const ME = { id: 'me', name: 'คุณ', avatar: null };
 
 export function emptyState() {
-  return { v: 2, picks: {}, notes: {}, pins: [], edits: [], seen: {}, overall: '', comments: [] };
+  return { v: 2, picks: {}, notes: {}, pins: [], edits: [], seen: {}, overall: '', comments: [], tweaks: {} };
 }
 
 /* an old (v1) state becomes v2: each step's note is its first comment */
@@ -23,6 +26,7 @@ export function upgrade(raw) {
   s.seen = s.seen || {};
   s.picks = s.picks || {};
   s.notes = s.notes || {};
+  s.tweaks = s.tweaks && typeof s.tweaks === 'object' && !Array.isArray(s.tweaks) ? s.tweaks : {};
   if (raw?.v !== 2) {
     s.comments = Object.entries(s.notes).filter(([, body]) => String(body || '').trim())
       .map(([n, body]) => ({ id: +n, step: +n, body: String(body).trim(), at: raw?.savedAt || '' }));
@@ -41,6 +45,8 @@ export function syncNotes(s) {
 }
 
 const picksOf = (s, n) => { const v = s.picks[n]; return Array.isArray(v) ? v : v ? [v] : []; };
+const tweaksOf = (s, n) => { const v = s.tweaks?.[n]; return v && typeof v === 'object' && Object.keys(v).length ? v : null; };
+const optionKeys = st => (st?.options || []).map(o => o.key);
 const iso = ms => (ms > 1e11 ? new Date(ms).toISOString() : '');
 
 /*
@@ -49,6 +55,7 @@ const iso = ms => (ms > 1e11 ? new Date(ms).toISOString() : '');
  */
 export function createMapper(steps, abs) {
   const keyOf = n => steps[n - 1]?.key;
+  const stepOf = n => steps[n - 1];
   const nOf = key => steps.findIndex(s => s.key === key) + 1;
   const raws = new Map();
   steps.forEach(s => [s, ...(s.options || [])].forEach(o => (o.frames || []).forEach(f => { if (f.src) { raws.set(abs(f.src), f.src); } })));
@@ -58,15 +65,15 @@ export function createMapper(steps, abs) {
     option: p.key || null, device: p.dev, src: p.crop ? 'crop' : rawOf(p.src), x: Math.round(+p.x || 0), y: Math.round(+p.y || 0),
     text: p.text || '', box: p.type === 'box' ? { w: Math.round(+p.w || 0), h: Math.round(+p.h || 0), texts: p.texts || [] } : null,
   });
-  return { keyOf, nOf, rawOf, absOf, pinOf };
+  return { keyOf, nOf, rawOf, absOf, pinOf, stepOf };
 }
 
 /* the board's picks and comments for one round's state */
 export function toPayload(s, map, me = ME) {
   const picks = [];
-  Object.keys({ ...s.picks, ...s.seen }).forEach(n => {
-    const key = map.keyOf(+n), options = picksOf(s, n), seen = !!s.seen[n] && !options.length;
-    if (key && (options.length || seen)) { picks.push({ step: key, user: me, options, seen, updated_at: '' }); }
+  Object.keys({ ...s.picks, ...s.seen, ...s.tweaks }).forEach(n => {
+    const key = map.keyOf(+n), options = picksOf(s, n), seen = !!s.seen[n] && !options.length, tweaks = tweaksOf(s, n);
+    if (key && (options.length || seen || tweaks)) { picks.push({ step: key, user: me, options, seen, ...(tweaks ? { tweaks } : {}), updated_at: '' }); }
   });
   const base = { user: me, mine: true, replies: [], item_id: null, parent_id: null };
   const free = s.comments.filter(c => !c.parent).map(c => ({
@@ -81,12 +88,19 @@ export function toPayload(s, map, me = ME) {
 }
 
 /* ---------- writes, each in place on the state; they return what the board API would ---------- */
-export function setPick(s, map, key, { options = [], seen = false }, me = ME) {
+/* a pick, a ข้าม/อ่านแล้ว tick and the step's tweaks; tweaks left out stay as they were */
+export function setPick(s, map, key, { options = [], seen = false, tweaks }, me = ME) {
   const n = map.nOf(key);
   if (!n) { return { picks: [] }; }
   s.picks[n] = options;
   if (options.length || !seen) { delete s.seen[n]; } else { s.seen[n] = true; }
-  return { picks: options.length || seen ? [{ step: key, user: me, options, seen: !options.length && seen, updated_at: new Date().toISOString() }] : [] };
+  if (tweaks !== undefined) {
+    const st = map.stepOf?.(n), kept = cleanTweaks(st?.tweaks || [], tweaks, optionKeys(st));
+    s.tweaks = s.tweaks || {};
+    if (Object.keys(kept).length) { s.tweaks[n] = kept; } else { delete s.tweaks[n]; }
+  }
+  const t = tweaksOf(s, n), shown = !options.length && seen;
+  return { picks: options.length || seen || t ? [{ step: key, user: me, options, seen: shown, ...(t ? { tweaks: t } : {}), updated_at: new Date().toISOString() }] : [] };
 }
 
 export function nextId(s, now = Date.now()) {
@@ -131,10 +145,11 @@ export function deleteComment(s, id) {
   return null;
 }
 
-/* answered: a pick, a note, a pin, an edit, or ข้าม / อ่านแล้ว (the old workbench's rule) */
-export function answered(s, n) {
+/* answered: a pick, a note, a pin, an edit, a changed tweak, or ข้าม / อ่านแล้ว (the old workbench's rule) */
+export function answered(s, n, step = null) {
+  const tweaked = step ? tweakLines(step.tweaks || [], s.tweaks?.[n], optionKeys(step)).length > 0 : !!tweaksOf(s, n);
   return picksOf(s, n).length > 0 || s.comments.some(c => c.step === n && !c.parent) || s.pins.some(p => p.step === n)
-    || s.edits.some(x => x.step === n) || !!s.seen[n];
+    || s.edits.some(x => x.step === n) || !!s.seen[n] || tweaked;
 }
 
 /* review.json for inbox.py, in the old workbench's shape */
@@ -144,6 +159,7 @@ export function reviewJson(s, { slug, page, title, steps, missing, text, sent })
     steps: steps.map((st, i) => ({
       n: i + 1, group: st.group, title: st.title, options: (st.options || []).map(o => o.key), picks: picksOf(s, i + 1),
       note: s.notes[i + 1] || '', pins: s.pins.filter(p => p.step === i + 1), edits: s.edits.filter(x => x.step === i + 1), seen: !!s.seen[i + 1],
+      tweaks: tweakLines(st.tweaks || [], s.tweaks?.[i + 1], optionKeys(st)).map(({ option, key, label, value, text }) => ({ option, key, label, value, text })),
     })),
     missing, overall: s.overall || '',
   };
@@ -159,6 +175,10 @@ export function fromReviewJson(rv) {
     if (x.seen) { s.seen[x.n] = true; }
     s.pins.push(...(x.pins || []));
     s.edits.push(...(x.edits || []));
+    (Array.isArray(x.tweaks) ? x.tweaks : []).forEach(tw => {
+      const scope = tw.option || '*';
+      s.tweaks[x.n] = { ...s.tweaks[x.n], [scope]: { ...s.tweaks[x.n]?.[scope], [tw.key]: tw.value } };
+    });
   });
   return s;
 }

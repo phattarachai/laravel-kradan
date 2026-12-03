@@ -153,11 +153,13 @@ function seed(b) {
   /* the signed-in owner saw round 1 of launchpad: round 2 reads มีอัปเดต on the steps that changed */
   if (b.rounds.length > 1) { b.viewers[1] = { last_seen_at: minsAgo(60 * 24), seen_prints: { ...b.rounds[0].prints } }; }
 }
-function pick(b, r, step, uid, options, seen, mins = 0) {
+/* tweaks left out stay as they were, as PickController keeps them (the mock trusts what the board sends) */
+function pick(b, r, step, uid, options, seen, mins = 0, tweaks = undefined) {
   (b.picks[r.number] ||= {});
   const k = `${step}\u0000${uid}`;
-  if (!options.length && !seen) { delete b.picks[r.number][k]; return; }
-  b.picks[r.number][k] = { step, user: userOf(uid), options, seen, updated_at: minsAgo(mins) };
+  const kept = tweaks === undefined ? b.picks[r.number][k]?.tweaks : tweaks && Object.keys(tweaks).length ? tweaks : undefined;
+  if (!options.length && !seen && !kept) { delete b.picks[r.number][k]; return; }
+  b.picks[r.number][k] = { step, user: userOf(uid), options, seen, ...(kept ? { tweaks: kept } : {}), updated_at: minsAgo(mins) };
 }
 function comment(b, r, { step, body, parent_id = null, item_id = null, pin = null, edit = null, user, mins = 0 }) {
   const c = { id: ++commentSeq, round: r.number, step, parent_id, item_id, user: userOf(user), body: body || '', pin, edit, created_at: minsAgo(mins), updated_at: minsAgo(mins), deleted: false };
@@ -370,7 +372,7 @@ async function api(req, res, url, me) {
     if (!r) { return sendJson(res, 404, {}); }
     if (r !== b.rounds.at(-1) || b.status !== 'open') { return sendJson(res, 409, { message: 'read only' }); }
     const body = await readBody(req);
-    pick(b, r, step, me, Array.isArray(body?.options) ? body.options.map(String) : [], !!body?.seen);
+    pick(b, r, step, me, Array.isArray(body?.options) ? body.options.map(String) : [], !!body?.seen, 0, body && 'tweaks' in body ? body.tweaks : undefined);
     touch(b);
     return sendJson(res, 200, { picks: Object.values(b.picks[r.number] || {}).filter(x => x.step === step) });
   }

@@ -45,7 +45,7 @@ function seedExportFixture(array $fixture): Round
     };
 
     foreach ($fixture['picks'] as $pick) {
-        $save(new Pick, ['round_id' => $round->id, 'step_key' => $pick['step'], 'user_id' => (string) $pick['user']['id'], 'options' => $pick['options'], 'seen' => $pick['seen']]);
+        $save(new Pick, ['round_id' => $round->id, 'step_key' => $pick['step'], 'user_id' => (string) $pick['user']['id'], 'options' => $pick['options'], 'seen' => $pick['seen'], 'tweaks' => $pick['tweaks'] ?? null]);
     }
 
     $comments = collect($fixture['comments'])

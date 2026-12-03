@@ -16,6 +16,7 @@ import { PANEL_TABS, tabOf, tabKey, panelCounts } from './panel-tabs.js';
 import { createKeep, answersKey } from './keep.js';
 import { createPresenter, printDeck } from '../present.js';
 import { openShares, shareItems } from './shares.js';
+import { ALL, cleanTweaks, effectiveTweaks, parseTweaks, tweakLines, tweakPlan, tweakText, tweakValue, withQuery } from './tweaks.js';
 
 const DEV = {
   desktop: { w: 1440, h: 900, icon: '<rect x="2" y="4" width="20" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/>' },
@@ -125,13 +126,15 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       return {
         key: s.key, group: s.group || '', title: s.title || '', sub: s.sub || d.sub || '',
         pickable: opts.length > 0, index: d.index ?? si, form: opts.length > 0 && !!d.form,
+        /* the page's and the step's levers (tweaks.js): the payload's, as the server read the page, else the agent's */
+        tweaks: parseTweaks((s.tweaks?.length ? s.tweaks : d.tweaks) || []),
         options: opts.length
           ? opts.map(o => ({ key: o.key, label: o.title || o.label || '', trade: o.trade || '', text: o.text || '', shots: shots(o.frames, o.key) }))
           : [{ key: '', label: '', trade: '', shots: shots(d.frames, '') }],
       };
     });
     /* a page with no data-dp-step (a flow written as one page) is one screen */
-    return steps.length ? steps : [{ key: `|${R.title}`, group: '', title: B.title, sub: '', pickable: false, index: 0, whole: true,
+    return steps.length ? steps : [{ key: `|${R.title}`, group: '', title: B.title, sub: '', pickable: false, index: 0, whole: true, tweaks: [],
       options: [{ key: '', label: '', trade: '', shots: [{ crop: true, si: 0, key: '', whole: true }] }] }];
   }
   /* a frame may only load files under this round's signed prefix */
@@ -154,6 +157,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const myPick = key => picksFor(key).find(p => isMe(p.user));
   const myKeys = key => myPick(key)?.options || [];
   const mySeen = key => !!myPick(key)?.seen;
+  /* tweaks are kept per step and person, {"*": {key: value}, "B": {key: value}} (tweaks.js) */
+  const myTweaks = key => myPick(key)?.tweaks || {};
+  const optionKeys = st => (st?.pickable ? st.options.map(o => o.key) : []);
+  const tweaked = p => { const st = STEPS.find(x => x.key === p.step); return !!st?.tweaks?.length && tweakLines(st.tweaks, p.tweaks, optionKeys(st)).length > 0; };
   /* comment threads of a step; replies to an item (item_id) belong to that item */
   const threads = key => COMMENTS.filter(c => c.step === key && !c.item_id);
   const pinned = key => threads(key).filter(c => c.pin && !c.edit);
@@ -163,8 +170,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   /* someone left a comment, a pin, an edit, or anything on the canvas (a note, a drawing, a file) on a step */
   const remarkedBy = (uid, key) => COMMENTS.some(c => c.step === key && (String(c.user.id) === String(uid) || (c.replies || []).some(r => String(r.user.id) === String(uid))))
     || items?.forStep(key).some(it => !it.draft && String(it.user?.id) === String(uid));
-  /* someone answered a step with a pick, a ข้าม/อ่านแล้ว tick or a remark */
-  const answeredBy = (uid, key) => picksFor(key).some(p => String(p.user.id) === String(uid) && (p.options.length || p.seen)) || remarkedBy(uid, key);
+  /* someone answered a step with a pick, a ข้าม/อ่านแล้ว tick, a changed tweak or a remark */
+  const answeredBy = (uid, key) => picksFor(key).some(p => String(p.user.id) === String(uid) && (p.options.length || p.seen || tweaked(p))) || remarkedBy(uid, key);
 
   /* ---------- มีอัปเดต: this viewer's seen_prints against the round's prints ---------- */
   const looked = { upd: new Set(), pending: {} };
@@ -316,6 +323,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   async function hookFrame(f) {
     f.scrollY = 0;
+    applyTweaks(f);
     if (f.crop) {
       const st = step();
       const r = f.cell.shot.whole ? null : await bridge.ask(f.ifr.contentWindow, 'crop', { step: f.cell.shot.si, key: st?.key, option: f.cell.shot.key });
@@ -355,6 +363,17 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const frameSrc = f => (f.crop ? 'crop' : f.cell.shot.raw);
   const frameEdits = f => edits(step().key).filter(c => c.pin?.option === (f.opt.key || null) && c.pin?.src === frameSrc(f)).map(c => ({ from: c.edit.from, to: c.edit.to }));
   function applyEdits(f) { bridge.ask(f.ifr.contentWindow, 'apply-edits', { edits: frameEdits(f) }); }
+  /* a step's tweaks in one frame: what this viewer set, for the frame's option. A query tweak changes the frame's URL,
+     which reloads it; the agent's ready then applies the rest again. A step without tweaks sends nothing */
+  const tweakPlanOf = f => { const st = step(); return st?.tweaks?.length ? tweakPlan(st.tweaks, myTweaks(st.key), f.opt.key || '') : null; };
+  const frameUrl = (f, plan = tweakPlanOf(f)) => (f.crop ? pageUrl() : withQuery(f.cell.shot.src, plan?.query));
+  function applyTweaks(f) {
+    const plan = tweakPlanOf(f);
+    if (!plan) { return; }
+    const url = frameUrl(f, plan);
+    if (url !== f.url) { f.url = url; loadFrame(f.ifr, url); return; }
+    bridge.tell(f.ifr.contentWindow, 'tweak', { vars: plan.vars, attrs: plan.attrs });
+  }
 
   /* ---------- what the canvas shows ---------- */
   function stepDevs(st) {
@@ -611,6 +630,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
           <span class="k-optbody"><span class="lb">${esc(o.label)}</span>${o.trade ? `<span class="tr">${esc(o.trade)}</span>` : ''}${pickers(key, o.key)}</span>
           <span class="k-optmark">${CHECK}</span></label>`).join('')}</div>` : ''}
       ${!st.pickable && remarkedBy(ME.id, key) ? '' : `<label class="k-seen"><input type="checkbox" name="seen" ${mySeen(key) ? 'checked' : ''} ${CAN_PICK() ? '' : 'disabled'}><span>${st.pickable ? `${t('skip')}<br><span class="tr">${t('skip_sub')}</span>` : t('read_box')}</span>${seenBy.length && caps.multiUser ? `<span class="k-avs k-pickers">${seenBy.map(p => avatar(p.user, { cls: 'sm', tip: p.user.name })).join('')}</span>` : ''}</label>`}
+      ${tweaksHtml(st)}
       <div class="k-hr"></div>
       ${tabsHtml(count)}
       <div class="k-ppane" role="tabpanel" id="ppane-comments" aria-labelledby="ptab-comments" ${panelTab === 'comments' ? '' : 'hidden'}>
@@ -625,6 +645,38 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     $('#panel').scrollTop = scroll;
     renderThread();
     items.markRows();
+  }
+  /* ปรับ: the step's levers under its options. Swatches for a colour (a free picker when the page gives none), a
+     segmented control for a choice, a switch, a slider with its value; each with a reset. With two options or more,
+     ใช้กับ says whether a change goes to every option (fair to compare) or overrides one */
+  function tweaksHtml(st) {
+    if (!st.tweaks?.length || st.form) { return ''; }
+    const opts = optionKeys(st), scope = scopeOf(st), vals = myTweaks(st.key);
+    const eff = effectiveTweaks(st.tweaks, vals, scope), own = vals[scope || ALL] || {};
+    const words = { on: t('tweak_on'), off: t('tweak_off') }, dis = CAN_PICK() ? '' : 'disabled';
+    const seg = (key, list) => `<div class="k-seg" role="group">${list.map(([v, label, on]) => `<button data-twset="${esc(key)}" data-v="${esc(v)}" aria-pressed="${on}" ${dis}>${esc(label)}</button>`).join('')}</div>`;
+    const control = d => {
+      const v = eff[d.key], k = esc(d.key);
+      if (d.type === 'color' && d.options) { return `<div class="k-sws" role="group">${d.options.map(c => `<button class="k-sw" data-twset="${k}" data-v="${esc(c)}" style="--c:${esc(c)}" aria-pressed="${c === v}" aria-label="${esc(c)}" data-tip="${esc(c)}" ${dis}></button>`).join('')}</div>`; }
+      if (d.type === 'color') { return `<input class="k-twcolor" type="color" data-twin="${k}" value="${esc(/^#[0-9a-f]{6}$/i.test(v) ? v : '#000000')}" aria-label="${esc(t('tweak_free'))}" ${dis}>`; }
+      if (d.type === 'enum') { return seg(d.key, d.options.map(o => [o, o, o === v])); }
+      if (d.type === 'boolean') { return `<label class="k-switch"><input type="checkbox" data-twin="${k}" ${v ? 'checked' : ''} ${dis}><span></span></label>`; }
+      return `<input class="k-range" type="range" data-twin="${k}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}" aria-label="${esc(d.label)}" ${dis}>`;
+    };
+    /* on ทุกแบบ, a lever an option overrides says so */
+    const overrides = d => (scope ? [] : opts.filter(o => vals[o] && d.key in vals[o]).map(o => t('tweak_own', { k: o, v: tweakText(d, vals[o][d.key], words) })));
+    const scopeBtn = (v, label, tip = '') => `<button data-twscope data-v="${esc(v)}" aria-pressed="${v === scope}" ${tip ? `data-tip="${esc(tip)}"` : ''}>${esc(label)}</button>`;
+    const scopeRow = opts.length > 1 ? `<div class="k-twscope"><span>${esc(t('tweak_scope'))}</span><div class="k-seg" role="group">${scopeBtn('', t('tweak_all'))}${opts.map(o => scopeBtn(o, o, t('tweak_only', { k: o }))).join('')}</div></div>` : '';
+    return `<section class="k-tweaks" data-tweaks>
+      <div class="k-twh">${esc(t('tweaks'))}</div>${scopeRow}
+      ${scope ? `<div class="k-twnote">${esc(t('tweak_only_sub', { k: scope }))}</div>` : ''}
+      ${st.tweaks.map(d => `<div class="k-tw" data-tw="${esc(d.key)}" data-type="${d.type}">
+        <div class="k-twl"><span class="lb">${esc(d.label)}</span><span class="v tnum" data-twout>${esc(tweakText(d, eff[d.key], words))}</span>
+          <button class="k-twreset" data-twreset="${esc(d.key)}" ${d.key in own && CAN_PICK() ? '' : 'disabled'} data-tip="${esc(t('tweak_reset'))}" data-tip-end aria-label="${esc(t('tweak_reset'))}">${svg('undo')}</button></div>
+        ${control(d)}
+        ${overrides(d).map(x => `<div class="k-twown">${esc(x)}</div>`).join('')}
+      </div>`).join('')}
+    </section>`;
   }
   /* ความเห็น and ภาพวาด as two icon tabs where the ความเห็น header was (owner, 2026-10-28); the open one per viewer */
   const PANEL_TAB = ext.localKeys?.panelTab || 'kradan:panel-tab';
@@ -711,7 +763,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       bridge.add(ifr.contentWindow, { origins: ORIGINS, on: onFrame, f });
       /* the frame object is what onFrame gets as its third argument */
       bridge.frames.set(ifr.contentWindow, Object.assign(f, { win: ifr.contentWindow, origins: ORIGINS, on: onFrame }));
-      loadFrame(ifr, f.crop ? pageUrl() : c.shot.src);
+      f.url = frameUrl(f);
+      loadFrame(ifr, f.url);
       frames.push(f);
     });
     sizeFrames();
@@ -826,6 +879,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     });
     const ol = $('#form .k-ol');
     if (ol) { ol.innerHTML = formOptions(st); }
+    frames.forEach(applyTweaks);
     renderSide();
     panelSoon();
   }
@@ -1026,17 +1080,20 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
 
   /* ---------- writes ---------- */
-  async function setPicks(keys, seen = false, st = step()) {
+  /* tweaks left out stay as they are; {} clears them */
+  async function setPicks(keys, seen = false, st = step(), tweaks = undefined) {
     if (!CAN_PICK()) { return; }
     const want = new Set(keys);
     const options = st.options.map(o => o.key).filter(k => want.has(k));
+    const kept = tweaks === undefined ? myPick(st.key)?.tweaks : tweaks;
+    const has = !!kept && Object.keys(kept).length > 0;
     /* optimistic: the mark moves now, the server's answer replaces it */
-    const mine = { step: st.key, user: { id: ME.id, name: ME.name, avatar: ME.avatar ?? null }, options, seen: options.length ? false : seen, updated_at: new Date().toISOString() };
+    const mine = { step: st.key, user: { id: ME.id, name: ME.name, avatar: ME.avatar ?? null }, options, seen: options.length ? false : seen, ...(has ? { tweaks: kept } : {}), updated_at: new Date().toISOString() };
     const before = PICKS;
-    PICKS = [...PICKS.filter(p => !(p.step === st.key && isMe(p.user))), ...(options.length || mine.seen ? [mine] : [])];
+    PICKS = [...PICKS.filter(p => !(p.step === st.key && isMe(p.user))), ...(options.length || mine.seen || has ? [mine] : [])];
     refreshPicks();
     try {
-      const r = await api.pick(B.slug, R.number, st.key, { options, seen: mine.seen });
+      const r = await api.pick(B.slug, R.number, st.key, { options, seen: mine.seen, ...(tweaks === undefined ? {} : { tweaks }) });
       /* {picks} is every pick on the step (2-board-payload.md); a lone {pick} is only mine */
       PICKS = Array.isArray(r?.picks) ? [...PICKS.filter(p => p.step !== st.key), ...r.picks]
         : [...PICKS.filter(p => !(p.step === st.key && isMe(p.user))), ...(r?.pick ? [r.pick] : [])];
@@ -1044,6 +1101,34 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     } catch { PICKS = before; refreshPicks(); toast(t('save_failed')); }
   }
   function togglePick(key) { const cur = myKeys(step().key); setPicks(cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key]); }
+
+  /* ---------- ปรับ: a lever's value for every option of the step, or (the scope) for one option ---------- */
+  let tweakScope = '';
+  const scopeOf = st => (optionKeys(st).includes(tweakScope) ? tweakScope : '');
+  function nextTweaks(st, key, value) {
+    const scope = scopeOf(st) || ALL, cur = myTweaks(st.key);
+    const map = { ...(cur[scope] || {}) };
+    if (value === undefined) { delete map[key]; } else { map[key] = value; }
+    return cleanTweaks(st.tweaks, { ...cur, [scope]: map }, optionKeys(st));
+  }
+  /* a slider or a colour picker being dragged: the frames follow, nothing is saved until it lets go */
+  function liveTweak(key, raw) {
+    const st = step(), d = st.tweaks.find(x => x.key === key), value = tweakValue(d, raw);
+    if (!CAN_PICK() || value === undefined) { return; }
+    const tweaks = nextTweaks(st, key, value), mine = myPick(st.key);
+    const me = { step: st.key, user: { id: ME.id, name: ME.name, avatar: ME.avatar ?? null }, options: mine?.options || [], seen: !!mine?.seen, updated_at: mine?.updated_at || '' };
+    PICKS = [...PICKS.filter(p => !(p.step === st.key && isMe(p.user))), { ...me, tweaks }];
+    frames.forEach(applyTweaks);
+    const out = $(`#panel [data-tw="${CSS.escape(key)}"] [data-twout]`);
+    if (out) { out.textContent = tweakText(d, value, { on: t('tweak_on'), off: t('tweak_off') }); }
+  }
+  function saveTweak(key, raw, reset = false) {
+    const st = step(), d = st.tweaks.find(x => x.key === key);
+    const value = reset ? undefined : tweakValue(d, raw);
+    if (!d || (!reset && value === undefined)) { return; }
+    setPicks(myKeys(st.key), mySeen(st.key), st, nextTweaks(st, key, value));
+  }
+  function renderTweaks() { const el = $('#panel [data-tweaks]'); if (el) { el.outerHTML = tweaksHtml(step()); } }
 
   async function postComment(body) {
     try {
@@ -1343,7 +1428,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   function go(n, { following = false } = {}) {
     if (!following) { stopFollowing(); }
     const moved = clamp(n, 1, STEPS.length) !== ui.step;
-    lookAt(ui.step); ui.step = clamp(n, 1, STEPS.length); ui.opt = ''; render(); lookAt(ui.step);
+    lookAt(ui.step); ui.step = clamp(n, 1, STEPS.length); ui.opt = ''; tweakScope = ''; render(); lookAt(ui.step);
     if (moved) { presence?.moved(); }
   }
   function toolKey(code) {
@@ -1439,6 +1524,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (d.tool) { setTool(d.tool); writeUrl(); return; }
     if (d.pick) { togglePick(d.pick); return; }
     if (d.showopt) { ui.opt = d.showopt; render(); return; }
+    if (d.twset !== undefined) { saveTweak(d.twset, d.v); return; }
+    if (d.twreset !== undefined) { saveTweak(d.twreset, undefined, true); return; }
+    if (d.twscope !== undefined) { tweakScope = d.v; renderTweaks(); return; }
     if (d.pickall !== undefined) { setPicks(step().options.map(o => o.key)); return; }
     if (d.pickclear !== undefined) { setPicks([]); return; }
     if (d.reply) { openReply(d.reply); return; }
@@ -1501,8 +1589,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   document.addEventListener('change', e => {
     if (e.target.name === 'pick') { togglePick(e.target.value); }
     if (e.target.name === 'seen') { setPicks([], e.target.checked); }
+    const tw = e.target.dataset?.twin;
+    if (tw) { saveTweak(tw, e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' ? +e.target.value : e.target.value); }
   });
   document.addEventListener('input', e => {
+    const tw = e.target.dataset?.twin;
+    if (tw && e.target.type !== 'checkbox') { liveTweak(tw, e.target.type === 'range' ? +e.target.value : e.target.value); }
     /* every note box grows with what is typed (owner, round 2) */
     if (e.target.matches('.k-compose textarea, .k-pop textarea')) { grow(e.target); }
     /* a draft is kept from the first keystroke, whatever renders next */

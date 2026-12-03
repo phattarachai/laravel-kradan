@@ -2,9 +2,11 @@
  * review.md from a board payload (2-board-payload.md), line for line the same as the PHP ReviewBuilder::markdown().
  * The workbench's LocalStore uses it; tests/Fixtures/export holds the case both sides are checked against.
  */
+import { tweakLines } from './tweaks.js';
+
 const WORDS = {
-  th: { round: 'รอบ {n}', skip: 'ข้าม', read: 'อ่านแล้ว', no_answer: 'ยังไม่มีคนตอบ', removed: 'ลบ', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้' },
-  en: { round: 'round {n}', skip: 'skip', read: 'read', no_answer: 'no answer yet', removed: 'delete', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near' },
+  th: { round: 'รอบ {n}', skip: 'ข้าม', read: 'อ่านแล้ว', no_answer: 'ยังไม่มีคนตอบ', removed: 'ลบ', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้', on: 'เปิด', off: 'ปิด' },
+  en: { round: 'round {n}', skip: 'skip', read: 'read', no_answer: 'no answer yet', removed: 'delete', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near', on: 'on', off: 'off' },
 };
 const INDENT = '   ';
 
@@ -89,6 +91,9 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
     }
   }
   const repliesOf = list => [...list].sort((a, b) => a.id - b.id);
+  /* ⚙ who (B): สีหลัก → #1E9C72, each person's changed tweaks in the order they first answered, before the thread */
+  const tweakedLines = step => picks.filter(p => p.step === step.key).flatMap(p => tweakLines(step.tweaks || [], p.tweaks, (step.options || []).map(o => o.key), w)
+    .map(l => `${INDENT}⚙ ${name(p.user)}${where(l.option)}: ${l.label} → ${l.text}`));
   function details(key) {
     const entries = [
       ...top.filter(c => c.step === key).map(c => [order(c.created_at, 0, c.id), commentLine(c), c.replies || []]),
@@ -110,7 +115,7 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
     group = step.group;
     const a = answer(step);
     lines.push(`${i + 1}. ${step.title}${a === '' ? '' : ` → ${a}`}`);
-    lines.push(...details(step.key));
+    lines.push(...tweakedLines(step), ...details(step.key));
   });
   return lines.join('\n') + '\n';
 }
@@ -121,9 +126,9 @@ export function exportMd({ board, round, picks = [], comments = [], items = [], 
  * added; a ภาพรวม note saved before the box was removed at the end, and the compact "Q1:A+B  Q2:ข้าม" line last.
  */
 const LOCAL = {
-  th: { all: 'ทั้งหมด', removed: 'ลบ', skip: 'ข้าม', read: 'อ่านแล้ว', overall: 'Overall', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้',
+  th: { all: 'ทั้งหมด', removed: 'ลบ', skip: 'ข้าม', read: 'อ่านแล้ว', overall: 'Overall', arrow: 'ชี้ที่', rect: 'ตีกรอบ', ellipse: 'วงไว้', stroke: 'วาดเส้น', near: 'ใกล้', on: 'เปิด', off: 'ปิด',
     dev: { desktop: 'เดสก์ท็อป', laptop: 'โน้ตบุ๊ก', tablet: 'แท็บเล็ต', phone: 'มือถือ', custom: 'กว้าง' } },
-  en: { all: 'all', removed: 'delete', skip: 'skip', read: 'read', overall: 'Overall', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near',
+  en: { all: 'all', removed: 'delete', skip: 'skip', read: 'read', overall: 'Overall', arrow: 'points at', rect: 'boxed', ellipse: 'circled', stroke: 'drew', near: 'near', on: 'on', off: 'off',
     dev: { desktop: 'desktop', laptop: 'laptop', tablet: 'tablet', phone: 'phone', custom: 'width' } },
 };
 
@@ -153,10 +158,13 @@ export function reviewLocal({ title, steps = [], picks = [], comments = [], item
       default: return noted(`〰${sp} ${w.stroke}${texts.length ? ` ${w.near} ${q([texts[0]])}` : ''}`, it.text);
     }
   }
-  function details(key) {
+  function details(s) {
+    const key = s.key;
     const top = comments.filter(c => c.step === key && !c.parent_id && !c.item_id);
     const pins = top.filter(c => c.pin && !c.edit).sort((a, b) => a.id - b.id);
     return [
+      /* ⚙ สีหลัก → #1E9C72, ⚙ B สีหลัก → … for an override of one option */
+      ...tweakLines(s.tweaks || [], mine(key).tweaks, (s.options || []).map(o => o.key), w).map(l => `⚙ ${l.option ? `${l.option} ` : ''}${l.label} → ${l.text}`),
       ...top.filter(c => !c.pin && !c.edit).flatMap(c => noteLines(c.body)),
       ...pins.map((c, i) => {
         const p = c.pin, said = p.box ? q((p.box.texts || []).slice(0, 3)) : p.text ? q([p.text]) : '';
@@ -172,7 +180,7 @@ export function reviewLocal({ title, steps = [], picks = [], comments = [], item
     if (s.group && s.group !== steps[i - 1]?.group) { if (lines.at(-1) !== '') { lines.push(''); } lines.push(s.group); }
     const a = answer(s);
     lines.push(`${i + 1}. ${s.title}${a ? ` → ${a}` : ''}`);
-    details(s.key).forEach(l => lines.push(`${INDENT}${l}`));
+    details(s).forEach(l => lines.push(`${INDENT}${l}`));
   });
   if (String(overall).trim()) { lines.push('', w.overall, ...noteLines(overall).map(l => `${INDENT}${l}`)); }
   const compact = steps.map((s, i) => (s.kind !== 'screen' && (s.options || []).length ? `Q${i + 1}:${mine(s.key).options?.join('+') || w.skip}` : '')).filter(Boolean).join('  ');

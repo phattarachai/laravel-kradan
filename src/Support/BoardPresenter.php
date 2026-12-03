@@ -247,6 +247,7 @@ final readonly class BoardPresenter
             'user' => Kradan::userById($pick->user_id),
             'options' => $pick->options,
             'seen' => $pick->seen,
+            ...($pick->tweaks ? ['tweaks' => $pick->tweaks] : []),
             'updated_at' => $pick->updated_at?->toIso8601String(),
         ];
     }

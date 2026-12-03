@@ -1,5 +1,5 @@
 {
-  "about": "One round in board-payload shapes (2-board-payload.md). review.md next to it is what both ReviewBuilder::markdown() and resources/board/src/board/export.js must print for it, line for line. Ids give the write order; created_at the thread order.",
+  "about": "One round in board-payload shapes (2-board-payload.md). review.md next to it is what both ReviewBuilder::markdown() and resources/board/src/board/export.js must print for it, line for line. Ids give the write order; created_at the thread order. A pick's tweaks print as ⚙ lines before the thread: a value at its default, and an override equal to the step-wide value, print nothing; 13 snaps to the range's step.",
   "users": [
     {"id": 1, "name": "สมชาย", "avatar": null},
     {"id": 2, "name": "วิภา", "avatar": null},
@@ -11,19 +11,26 @@
     "number": 2, "title": "Manual SO ก่อนยืนยัน รอบ 2",
     "steps": [
       {"key": "ตะกร้า|Block หรือเก็บไว้", "group": "ตะกร้า", "title": "Block หรือเก็บไว้", "sub": "", "kind": "question",
-       "options": [{"key": "A", "title": "Block"}, {"key": "B", "title": "เก็บไว้"}]},
+       "options": [{"key": "A", "title": "Block"}, {"key": "B", "title": "เก็บไว้"}],
+       "tweaks": [{"key": "accent", "label": "สีหลัก", "type": "color", "options": ["#36407A", "#1E9C72"], "default": "#36407A", "apply": "var:--accent"},
+                  {"key": "density", "label": "ความแน่น", "type": "enum", "options": ["compact", "cozy"], "default": "cozy", "apply": "attr"}]},
       {"key": "ตะกร้า|ปุ่มยืนยัน", "group": "ตะกร้า", "title": "ปุ่มยืนยัน", "sub": "", "kind": "question",
        "options": [{"key": "A", "title": "ปุ่มเดียว"}, {"key": "B", "title": "สองปุ่ม"}]},
-      {"key": "หน้าจอ|หน้ายืนยัน", "group": "หน้าจอ", "title": "หน้ายืนยัน", "sub": "", "kind": "screen", "options": []},
-      {"key": "|ข้อสุดท้าย", "group": "", "title": "ข้อสุดท้าย", "sub": "", "kind": "screen", "options": []}
+      {"key": "หน้าจอ|หน้ายืนยัน", "group": "หน้าจอ", "title": "หน้ายืนยัน", "sub": "", "kind": "screen", "options": [],
+       "tweaks": [{"key": "radius", "label": "มุมโค้ง", "type": "range", "min": 0, "max": 24, "step": 2, "unit": "px", "default": 8, "apply": "var:--radius"},
+                  {"key": "dark", "label": "โหมดมืด", "type": "boolean", "apply": "attr"}]},
+      {"key": "|ข้อสุดท้าย", "group": "", "title": "ข้อสุดท้าย", "sub": "", "kind": "screen", "options": [],
+       "tweaks": [{"key": "variant", "type": "enum", "options": ["A", "B"], "apply": "query"}]}
     ]
   },
   "picks": [
-    {"step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 1, "name": "สมชาย", "avatar": null}, "options": ["A"], "seen": false},
-    {"step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 2, "name": "วิภา", "avatar": null}, "options": ["A", "B"], "seen": false},
+    {"step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 1, "name": "สมชาย", "avatar": null}, "options": ["A"], "seen": false, "tweaks": {"*": {"accent": "#36407A"}}},
+    {"step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 2, "name": "วิภา", "avatar": null}, "options": ["A", "B"], "seen": false,
+     "tweaks": {"*": {"accent": "#1E9C72"}, "B": {"density": "compact", "accent": "#1E9C72"}}},
     {"step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 3, "name": "นิดา", "avatar": null}, "options": ["B"], "seen": false},
     {"step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 4, "name": "ต้น", "avatar": null}, "options": [], "seen": true},
-    {"step": "หน้าจอ|หน้ายืนยัน", "user": {"id": 4, "name": "ต้น", "avatar": null}, "options": [], "seen": true}
+    {"step": "หน้าจอ|หน้ายืนยัน", "user": {"id": 4, "name": "ต้น", "avatar": null}, "options": [], "seen": true, "tweaks": {"*": {"radius": 13, "dark": true}}},
+    {"step": "|ข้อสุดท้าย", "user": {"id": 1, "name": "สมชาย", "avatar": null}, "options": [], "seen": false, "tweaks": {"*": {"variant": "B"}}}
   ],
   "comments": [
     {"id": 1, "step": "ตะกร้า|Block หรือเก็บไว้", "user": {"id": 3, "name": "นิดา", "avatar": null}, "body": "ถ้า block ต้องมีทางให้ sales แก้เอง",
