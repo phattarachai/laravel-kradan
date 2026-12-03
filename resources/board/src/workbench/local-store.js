@@ -102,16 +102,57 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     return latest;
   }
 
+  /* a frame's URL as written in another folder (another device: the design gateway's origin) moves to this page's */
+  const HERE_DIR = new URL('./', MAIN).href;
+  const rebaser = rv => {
+    let from = '';
+    try { from = rv?.page ? new URL('./', rv.page).href : ''; } catch { from = ''; }
+    return src => (from && from !== HERE_DIR && src.startsWith(from) ? HERE_DIR + src.slice(from.length) : src);
+  };
   /* a round's answers: this browser's copy, or (an older round) the review.json filed with it */
   async function stateFor(r) {
+    if (isLatest(r)) { await adopt(r); }
     const local = get(stateKey(r.title));
     if (local) { return upgrade(local); }
-    if (!isLatest(r) && r.dir) { try { return upgrade(fromReviewJson(await fetchJson(new URL(`rounds/${r.dir}/review.json`, MAIN).href))); } catch { /* none filed */ } }
+    if (!isLatest(r) && r.dir) { try { const rv = await fetchJson(new URL(`rounds/${r.dir}/review.json`, MAIN).href); return upgrade(fromReviewJson(rv, { rebase: rebaser(rv) })); } catch { /* none filed */ } }
     return emptyState();
   }
   const mapperFor = steps => createMapper(steps, src => new URL(src, MAIN).href);
   const ITEMS_KEY = `wb:items:${PATH}`;
   const items = () => get(ITEMS_KEY) || [];
+
+  /*
+   * Another device: the review.json the inbox keeps next to the page holds the latest round's answers as the last
+   * device left them. This browser takes them when it has none for this round, or when they were written after its
+   * own (stateAt, a later write elsewhere), with the canvas items. Checked once on open and on every heartbeat, so
+   * a desktop tab left open picks up what the phone did. Only the latest round's own title counts.
+   */
+  let adopting = null, lastLook = 0;
+  function adopt(r, { again = false } = {}) {
+    if (!adopting || (again && now() - lastLook > 2000)) {
+      lastLook = now();
+      adopting = (async () => {
+        let rv;
+        try { rv = await fetchJson(new URL('review.json', MAIN).href); } catch { return false; }
+        if (!rv || typeof rv !== 'object' || rv.title !== r.title || !Array.isArray(rv.steps)) { return false; }
+        const local = get(stateKey(r.title));
+        if (local && !(rv.stateAt && rv.stateAt > (local.savedAt || ''))) { return false; }
+        const s = upgrade(fromReviewJson(rv, { rebase: rebaser(rv) }));
+        s.savedAt = rv.stateAt || s.savedAt || '';
+        syncNotes(s);
+        set(stateKey(r.title), s);
+        const move = rebaser(rv);
+        if (Array.isArray(rv.items) && (local || get(ITEMS_KEY) === null)) {
+          set(ITEMS_KEY, rv.items.filter(it => it && typeof it === 'object').map(it => (it.file?.url ? { ...it, file: { ...it.file, url: move(it.file.url), thumb: it.file.thumb ? move(it.file.thumb) : it.file.thumb } } : it)));
+        }
+        saveSum(s);
+        if (rv.sent) { const sum = get(`wb:sum:${PATH}`) || {}; set(`wb:sum:${PATH}`, { ...sum, sentAt: sum.sentAt || rv.savedAt || '' }); }
+        changedAt = new Date(now()).toISOString();
+        return true;
+      })();
+    }
+    return adopting;
+  }
 
   /* every write: the state in its old key, the page's summary (wb:sum) for the page list, then whoever listens */
   function saveLatest(s) {
@@ -191,6 +232,7 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     const before = JSON.stringify(latest?.prints || {});
     try { await refreshLatest(); } catch { /* the page is being rewritten */ }
     if (JSON.stringify(latest.prints) !== before) { changedAt = new Date(now()).toISOString(); }
+    if (ROUNDS.length) { await adopt(ROUNDS.at(-1), { again: true }); }
     return { viewers: [], changed_at: changedAt };
   }
 
@@ -235,7 +277,15 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     const url = await new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = reject; fr.readAsDataURL(file); });
     return { url, path: '', name: file.name };
   }
-  const putItems = list => { set(ITEMS_KEY, list); saveSum(upgrade(get(stateKey(ROUNDS.at(-1).title)) || {})); changedAt = new Date(now()).toISOString(); listeners.forEach(fn => fn()); };
+  /* an item counts as a write to the round's state too (its savedAt), so another device sees the change as newer */
+  const putItems = list => {
+    set(ITEMS_KEY, list);
+    const key = stateKey(ROUNDS.at(-1).title), s = upgrade(get(key) || {});
+    s.savedAt = changedAt = new Date(now()).toISOString();
+    set(key, s);
+    saveSum(s);
+    listeners.forEach(fn => fn());
+  };
   const newItem = body => {
     const list = items(), at = new Date(now()).toISOString();
     const it = { ...body, id: Math.max(now(), ...list.map(x => x.id + 1)), round: ROUNDS.at(-1).number, user: me, mine: true, created_at: at, updated_at: at, reply_count: 0 };
@@ -317,7 +367,7 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     pages: () => PAGES,
     async review(sent, missing) {
       const s = await stateFor(ROUNDS.at(-1));
-      return reviewJson(syncNotes(s), { slug: SLUG, page: MAIN.href, title: latest.title, steps: latest.steps, missing, text: await store.exportMd(), sent });
+      return reviewJson(syncNotes(s), { slug: SLUG, page: MAIN.href, title: latest.title, steps: latest.steps, missing, text: await store.exportMd(), sent, items: items().filter(it => !it.pending) });
     },
     markSent() {
       const sum = get(`wb:sum:${PATH}`) || {};

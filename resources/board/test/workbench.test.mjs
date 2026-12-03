@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOMParser } from 'linkedom';
 import { LocalStore } from '../src/workbench/local-store.js';
-import { upgrade } from '../src/workbench/state.js';
+import { upgrade, fromReviewJson, reviewJson, syncNotes } from '../src/workbench/state.js';
+import { createExt, inboxBases } from '../src/workbench/ext.js';
 import { srcHash, stamp, behindLine } from '../stamp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -16,11 +17,12 @@ const BASE = 'http://localhost/design/';
 const PAGE = `${BASE}2610-90-wb-demo/index.html`;
 const KEY = 'wb:/design/2610-90-wb-demo/index.html:Workbench demo รอบ 2';
 
-/* the fixture design folder over a fake fetch, and localStorage as a Map */
-function env(seed = {}, more = {}) {
+/* the fixture design folder over a fake fetch, and localStorage as a Map; `files` adds or replaces files by URL */
+function env(seed = {}, more = {}, files = new Map()) {
   const map = new Map(Object.entries(seed).map(([k, v]) => [k, JSON.stringify(v)]));
   const storage = { getItem: k => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)) };
   const fetch = async u => {
+    if (files.has(String(u))) { const body = files.get(String(u)); return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }; }
     const rel = decodeURIComponent(new URL(u).pathname.replace('/design/', ''));
     const file = path.join(DESIGN, rel);
     const ok = fs.existsSync(file) && fs.statSync(file).isFile();
@@ -182,4 +184,170 @@ test('another tab writing this page moves changed_at, so the next heartbeat refr
   assert.equal((await store.heartbeat(store.slug, 3)).changed_at, first, 'another page is not ours');
   events.dispatchEvent(storage(KEY));
   assert.ok((await store.heartbeat(store.slug, 3)).changed_at > first, 'this page\'s answers were written elsewhere');
+});
+
+/* ---------- the design gateway: the inbox on the same origin, and a review carried to another device ---------- */
+const REVIEW_URL = `${BASE}2610-90-wb-demo/review.json`;
+const PHONE = 'https://design.example.app/mini/shop/2610-90-wb-demo/index.html';
+
+test('the inbox is looked for on this origin first, under the design root, then on 127.0.0.1', () => {
+  const [same, local] = inboxBases('https://design.example.app/mini/shop/_workbench/index.html?page=x', [8765, 8766]);
+  assert.deepEqual(same.map(x => x.base), ['https://design.example.app/mini/shop/_inbox/8765/', 'https://design.example.app/mini/shop/_inbox/8766/']);
+  assert.deepEqual(local.map(x => x.base), ['http://127.0.0.1:8765/', 'http://127.0.0.1:8766/']);
+  assert.equal(inboxBases('file:///Users/x/design/_workbench/index.html', [8765]).length, 1, 'a file page has no origin to ask');
+});
+
+async function inboxRun(answers) {
+  const asked = [], posted = [];
+  const fetch = async (u, opts = {}) => {
+    asked.push(String(u).split('?')[0]);
+    if (opts.method === 'POST') { posted.push([String(u), JSON.parse(opts.body)]); return { ok: true, status: 200, json: async () => ({ ok: true }) }; }
+    const a = answers(String(u));
+    return a ? { ok: true, status: 200, json: async () => a } : { ok: false, status: 404, json: async () => { throw new Error('html'); } };
+  };
+  const store = { slug: '2610-90-wb-demo', waiting: new Set(), review: async sent => ({ sent }), markSent() {}, onWrite() {} };
+  const ext = createExt({ store, fetch, here: 'http://shop.test/design/_workbench/index.html' });
+  await ext.findInbox();
+  return { ext, asked, posted, store };
+}
+
+test('ส่ง goes through the same origin when an inbox there knows this page, else to 127.0.0.1 as before', async () => {
+  const one = await inboxRun(u => (u.startsWith('http://shop.test/design/_inbox/8767/') ? { ok: true, accepts: true, has: true, waiting: '2610-90-wb-demo' } : null));
+  assert.equal(one.ext.inbox.base, 'http://shop.test/design/_inbox/8767/');
+  assert.equal(one.ext.inbox.port, 8767);
+  assert.ok(!one.asked.some(u => u.includes('127.0.0.1')), 'found here, so 127.0.0.1 is not asked');
+  assert.deepEqual([...one.store.waiting], ['2610-90-wb-demo']);
+
+  /* *.test: the same-origin probe 404s, and the old place answers */
+  const two = await inboxRun(u => (u.startsWith('http://127.0.0.1:8765/') ? { ok: true, accepts: true, has: true, waiting: '*' } : null));
+  assert.equal(two.ext.inbox.base, 'http://127.0.0.1:8765/');
+  assert.deepEqual(two.asked.slice(0, 5), [8765, 8766, 8767, 8768, 8769].map(p => `http://shop.test/design/_inbox/${p}/ping`));
+
+  /* another project's inbox on the same port doesn't have this page: not ours, so 127.0.0.1 is asked */
+  const three = await inboxRun(u => (u.includes('/_inbox/8765/') ? { ok: true, accepts: false, has: false, waiting: '2610-01-other' } : u.startsWith('http://127.0.0.1:8766/') ? { ok: true, accepts: true, has: true, waiting: '*' } : null));
+  assert.equal(three.ext.inbox.base, 'http://127.0.0.1:8766/');
+  assert.deepEqual([...three.store.waiting], []);
+});
+
+test('review.json carries what rebuilds the state exactly: comments and replies, tweak values, pins, edits, styles, items', async () => {
+  const { store } = env();
+  const b = await store.board(store.slug);
+  const [one, two, three] = b.rounds[2].steps.map(s => s.key);
+  await store.pick(store.slug, 3, one, { options: ['B'], seen: false });
+  const top = await store.comment(store.slug, 3, { step: one, body: 'ข้อแรก' });
+  await store.comment(store.slug, 3, { step: one, body: 'ตอบ', parent_id: top.id });
+  await store.comment(store.slug, 3, { step: one, body: 'ข้อสอง' });
+  await store.comment(store.slug, 3, { step: three, body: 'เลขเล็ก', pin: { option: null, device: 'phone', src: 'screen.html#s=confirm', x: 4, y: 5, text: 'รวม', box: { w: 20, h: 10, texts: ['รวม'] } } });
+  await store.comment(store.slug, 3, { step: three, body: '', pin: { option: null, device: 'phone', src: 'screen.html#s=confirm', x: 0, y: 0, text: '', box: null }, edit: { from: 'ยืนยัน', to: 'ตกลง' } });
+  await store.pick(store.slug, 3, two, { options: [], seen: true });
+  await store.createItem(store.slug, { step: three, kind: 'note', text: 'เพิ่มกราฟ', x: 1, y: 2 });
+  await store.layout(store.slug, 3, one, { 'opt:A': { x: 40, y: 0 } });
+  const rv = JSON.parse(JSON.stringify(await store.review(false, [])));
+  assert.equal(JSON.stringify(rv).includes('opt:A'), false, 'frame positions never reach the review');
+  assert.deepEqual(rv.steps[0].comments.map(c => c.body), ['ข้อแรก', 'ตอบ', 'ข้อสอง']);
+  assert.equal(rv.items.length, 1);
+  assert.ok(rv.stateAt);
+  const back = upgrade(fromReviewJson(rv));
+  const own = await store.board(store.slug);
+  const again = env({ [KEY]: back });
+  const b2 = await again.store.board(again.store.slug);
+  assert.deepEqual(b2.picks, own.picks);
+  assert.deepEqual(b2.comments, own.comments);
+});
+
+test('a phone with nothing saved takes the latest round\'s answers from review.json, frames moved to its own folder', async () => {
+  const desk = env();
+  const b = await desk.store.board(desk.store.slug);
+  const [one, , three] = b.rounds[2].steps.map(s => s.key);
+  await desk.store.pick(desk.store.slug, 3, one, { options: ['A'], seen: false });
+  await desk.store.comment(desk.store.slug, 3, { step: three, body: 'ตรงนี้', pin: { option: null, device: 'phone', src: 'screen.html#s=confirm', x: 1, y: 2, text: '', box: null } });
+  await desk.store.createItem(desk.store.slug, { step: three, kind: 'note', text: 'โน้ต', x: 0, y: 0 });
+  const rv = await desk.store.review(false, []);
+  assert.equal(rv.steps[2].pins[0].src, `${BASE}2610-90-wb-demo/screen.html#s=confirm`);
+
+  /* the phone reads the same files through the gateway, at another origin and path */
+  const phoneFetch = desk => async u => {
+    const url = String(u);
+    if (url === `${new URL('./', PHONE).href}review.json`) { return { ok: true, status: 200, text: async () => JSON.stringify(rv), json: async () => rv }; }
+    return desk(url.replace('https://design.example.app/mini/shop/', BASE));
+  };
+  const phone = env({}, { page: PHONE, origin: 'https://design.example.app', fetch: phoneFetch(async u => {
+    const rel = decodeURIComponent(new URL(u).pathname.replace('/design/', ''));
+    const file = path.join(DESIGN, rel);
+    const ok = fs.existsSync(file) && fs.statSync(file).isFile();
+    return { ok, status: ok ? 200 : 404, text: async () => (ok ? fs.readFileSync(file, 'utf8') : ''), json: async () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  }) });
+  const pb = await phone.store.board(phone.store.slug);
+  assert.deepEqual(pb.picks.map(p => [p.step, p.options]), [[one, ['A']]]);
+  const pin = pb.comments.find(c => c.pin);
+  assert.deepEqual([pin.pin.src, pin.body], ['screen.html#s=confirm', 'ตรงนี้']);
+  assert.deepEqual(pb.items.map(it => it.text), ['โน้ต']);
+  const saved = phone.read('wb:/mini/shop/2610-90-wb-demo/index.html:Workbench demo รอบ 2');
+  assert.equal(saved.pins[0].src, 'https://design.example.app/mini/shop/2610-90-wb-demo/screen.html#s=confirm');
+  assert.equal(phone.read('wb:sum:/mini/shop/2610-90-wb-demo/index.html').done, 2);
+});
+
+test('review.json of another round, or none, leaves an empty page empty', async () => {
+  const files = new Map([[REVIEW_URL, JSON.stringify({ title: 'Workbench demo รอบ 1', steps: [{ n: 1, picks: ['B'] }] })]]);
+  const { store } = env({}, {}, files);
+  const b = await store.board(store.slug);
+  assert.deepEqual([b.picks, b.comments], [[], []]);
+});
+
+test('a desktop tab left open takes what another device wrote later, on its next heartbeat; its own copy stays otherwise', async () => {
+  const files = new Map();
+  let t = Date.parse('2026-10-28T10:00:00Z');
+  const { store, read } = env({}, { now: () => (t += 1000) }, files);
+  const b = await store.board(store.slug);
+  const one = b.rounds[2].steps[0].key;
+  await store.pick(store.slug, 3, one, { options: ['A'], seen: false });
+  const mine = await store.review(false, []);
+  files.set(REVIEW_URL, JSON.stringify(mine));
+  const first = (await store.heartbeat(store.slug, 3)).changed_at;
+  assert.deepEqual(read(KEY).picks, { 1: ['A'] }, 'its own review.json changes nothing');
+  /* the phone picked B a minute later */
+  const later = JSON.parse(JSON.stringify(mine));
+  later.steps[0].picks = ['B'];
+  later.stateAt = new Date(t + 60000).toISOString();
+  files.set(REVIEW_URL, JSON.stringify(later));
+  t += 5000;
+  const beat = await store.heartbeat(store.slug, 3);
+  assert.ok(beat.changed_at > first, 'the board refreshes');
+  assert.deepEqual((await store.board(store.slug)).picks.map(p => p.options), [['B']]);
+  /* an older one from elsewhere doesn't win */
+  const older = JSON.parse(JSON.stringify(mine));
+  older.steps[0].picks = [];
+  older.stateAt = '2020-01-01T00:00:00.000Z';
+  files.set(REVIEW_URL, JSON.stringify(older));
+  t += 5000;
+  await store.heartbeat(store.slug, 3);
+  assert.deepEqual(read(KEY).picks, { 1: ['B'] });
+});
+
+test('state → review.json → state is the same state, tweaks and restyles included', () => {
+  const s = upgrade({ v: 2, savedAt: '2026-10-28T10:00:00.000Z', overall: 'ภาพรวม',
+    picks: { 1: ['A', 'B'] }, seen: { 2: true },
+    comments: [{ id: 5, step: 1, body: 'หนึ่ง', at: 'x' }, { id: 6, step: 1, body: 'ตอบ', at: 'y', parent: 5 }, { id: 7, step: 2, body: 'บนโน้ต', at: 'z', item: 99 }],
+    pins: [{ type: 'pin', step: 1, key: 'A', dev: 'phone', crop: false, src: 'http://a/p/s.html', x: 1, y: 2, text: '', id: 8, no: 1, note: 'ปัก', at: 'w' }],
+    edits: [{ step: 2, key: '', dev: 'desktop', crop: true, src: 'crop:1:', id: 9, from: 'ก', to: 'ข', at: 'v' }],
+    styles: [{ step: 1, key: 'B', dev: 'desktop', crop: true, src: 'crop:0:B', id: 10, at: 'u', sel: 'h1', text: 'หัว', props: { 'font-size': { from: '20px', to: '24px' } } }],
+    tweaks: { 1: { '*': { accent: '#ff0000' }, B: { dense: true } } } });
+  syncNotes(s);
+  const steps = [{ key: 'g|one', group: 'g', title: 'one', options: [{ key: 'A' }, { key: 'B' }], tweaks: [] }, { key: 'g|two', group: 'g', title: 'two', options: [], tweaks: [] }];
+  const rv = JSON.parse(JSON.stringify(reviewJson(s, { slug: 'x', page: 'http://a/p/index.html', title: 't', steps, missing: [], text: '', sent: false })));
+  assert.deepEqual(upgrade(fromReviewJson(rv)), s);
+  /* moved to another folder, only the frame URLs change */
+  const moved = fromReviewJson(rv, { rebase: u => u.replace('http://a/p/', 'https://b/q/') });
+  assert.deepEqual([moved.pins[0].src, moved.edits[0].src, moved.styles[0].src], ['https://b/q/s.html', 'crop:1:', 'crop:0:B']);
+});
+
+test('a phone opens a step 1:1 unless an option has several screens, on the phone frame when there is one; two fingers pinch', async () => {
+  const { phoneMode, phoneDevice, phoneTools, pinchOf, pinchStep, PHONE_QUERY } = await import('../src/board/phone.js');
+  assert.equal(PHONE_QUERY, '(max-width: 720px)');
+  assert.equal(phoneMode({ options: [{ shots: [{}] }, { shots: [{}] }] }), 'real');
+  assert.equal(phoneMode({ options: [{ shots: [{}, {}] }, { shots: [{}] }] }), 'options');
+  assert.deepEqual([phoneDevice(['desktop', 'phone']), phoneDevice(['desktop'])], ['phone', 'desktop']);
+  assert.deepEqual([phoneTools(true, ['hand', 'use']), phoneTools(false, ['hand', 'use'])], [['hand', 'use', 'pin'], ['hand', 'use']]);
+  const s = pinchStep(pinchOf({ x: 100, y: 100 }, { x: 200, y: 100 }), pinchOf({ x: 90, y: 120 }, { x: 290, y: 120 }));
+  assert.deepEqual(s, { dx: 40, dy: 20, factor: 2, cx: 190, cy: 120 });
 });

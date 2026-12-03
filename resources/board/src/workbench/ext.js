@@ -1,6 +1,7 @@
 /*
  * What the design workbench adds to the board (3-shared-core.md, `ext`), none of which Kradan has:
- *  - ส่ง: the review goes to the inbox Claude runs (inbox.py on 127.0.0.1:8765–8769), with drafts saved as you go.
+ *  - ส่ง: the review goes to the inbox Claude runs (inbox.py on 127.0.0.1:8765–8769, or through the design gateway at
+ *    <design root>/_inbox/<port>/ on this origin), with drafts saved as you go.
  *    Every step must be answered first, or the owner says to skip the rest (see workbench.md).
  *  - the inbox finder: which pages some Claude waits on (รอตอบ in the page list).
  *  - the page manager: every review page in index.json, เก็บ / เอากลับมา / ลบ through pages.php.
@@ -44,46 +45,68 @@ const thaiDate = t => { const d = new Date(t); return `${d.getDate()} ${TH_MONTH
 const SLIDERS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>';
 const PORTS = [8765, 8766, 8767, 8768, 8769];
 
-export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch?.bind(globalThis) }) {
-  const inbox = { port: null };
+/*
+ * Where an inbox may answer, in order: <design root>/_inbox/<port>/ on this page's own origin first (the design
+ * gateway proxies it to that machine's inbox.py, prefix stripped), then 127.0.0.1:<port> as before. `here` is the
+ * workbench's index URL, so ../_inbox/ is the design root's.
+ */
+export function inboxBases(here, ports = PORTS) {
+  let same = [];
+  try { same = /^https?:$/.test(new URL(here).protocol) ? ports.map(port => ({ port, base: new URL(`../_inbox/${port}/`, here).href, remote: true })) : []; } catch { same = []; }
+  return [same, ports.map(port => ({ port, base: `http://127.0.0.1:${port}/` }))].filter(list => list.length);
+}
+
+export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch?.bind(globalThis), here = globalThis.location?.href, timeout = 600 }) {
+  /* port: the inbox's port, base: where it answers (ping and review hang off it) */
+  const inbox = { port: null, base: null };
   let host = null;
   let draftTimer;
 
   /* ---------- the inbox ---------- */
+  /* through the gateway a phone may be on a slow line, so the same origin gets longer */
+  async function probe({ port, base, remote }) {
+    const c = new AbortController();
+    const timer = setTimeout(() => c.abort(), remote ? timeout * 4 : timeout);
+    try {
+      const r = await fetchFn(`${base}ping?slug=${encodeURIComponent(store.slug)}`, { signal: c.signal });
+      if (!r.ok) { return null; }
+      return { port, base, ...(await r.json()) };
+    } catch { return null; } finally { clearTimeout(timer); }
+  }
+  /* the same origin first; 127.0.0.1 only when no inbox there knows this page (a *.test host 404s at once) */
   async function findInbox() {
-    const found = await Promise.all(PORTS.map(async port => {
-      try {
-        const c = new AbortController();
-        setTimeout(() => c.abort(), 600);
-        const r = await fetchFn(`http://127.0.0.1:${port}/ping?slug=${encodeURIComponent(store.slug)}`, { signal: c.signal });
-        return { port, ...(await r.json()) };
-      } catch { return null; }
-    }));
-    /* an inbox from before page management answers only "accepts", and waits on this page */
-    const ours = found.filter(x => x && (x.has ?? x.accepts));
-    const was = [inbox.port, [...store.waiting].join()].join('|');
-    inbox.port = ours.find(x => x.accepts)?.port || null;
+    let ours = [];
+    for (const list of inboxBases(here)) {
+      const found = await Promise.all(list.map(probe));
+      /* an inbox from before page management answers only "accepts", and waits on this page */
+      ours = found.filter(x => x && (x.has ?? x.accepts));
+      if (ours.length) { break; }
+    }
+    const was = [inbox.base, [...store.waiting].join()].join('|');
+    const take = ours.find(x => x.accepts);
+    inbox.port = take?.port || null;
+    inbox.base = take?.base || null;
     store.waiting.clear();
     ours.map(x => (x.waiting === undefined ? store.slug : x.waiting)).filter(s => s && s !== '*').forEach(s => store.waiting.add(s));
-    if (was !== [inbox.port, [...store.waiting].join()].join('|')) { renderSend(); host?.reloadBoards(); pushDraft(); }
+    if (was !== [inbox.base, [...store.waiting].join()].join('|')) { renderSend(); host?.reloadBoards(); pushDraft(); }
   }
   function renderSend() {
-    const b = $('#sendb');
+    const b = globalThis.document && $('#sendb');
     if (!b) { return; }
     b.disabled = !inbox.port || host.old();
     b.dataset.tip = inbox.port ? w('send_tip') : w('send_off');
   }
   async function postReview(sent) {
-    if (!inbox.port) { return false; }
+    if (!inbox.base) { return false; }
     try {
       const review = await store.review(sent, host.missing());
-      const r = await fetchFn(`http://127.0.0.1:${inbox.port}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: store.slug, review }) });
+      const r = await fetchFn(`${inbox.base}review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: store.slug, review }) });
       if (!r.ok) { throw new Error(String(r.status)); }
       return true;
-    } catch { inbox.port = null; renderSend(); return false; }
+    } catch { inbox.port = inbox.base = null; renderSend(); return false; }
   }
   function pushDraft() {
-    if (!inbox.port || host?.old()) { return; }
+    if (!host || !inbox.port || host.old()) { return; }
     clearTimeout(draftTimer);
     draftTimer = setTimeout(() => postReview(false), 800);
   }
@@ -94,7 +117,7 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
     if (await postReview(true)) {
       store.markSent();
       store.waiting.delete(store.slug);
-      inbox.port = null;
+      inbox.port = inbox.base = null;
       renderSend();
       host.reloadBoards();
       toast(w('sent'));
@@ -223,6 +246,8 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
   }
 
   return {
+    /* for tests: where ส่ง goes, and one look for the inbox */
+    inbox, findInbox,
     keepParams: ['page'],
     /* the workbench opens fitted, side by side when that stays readable (its own default, as before) */
     view: { zoom: 'fit', arr: 'auto' },
