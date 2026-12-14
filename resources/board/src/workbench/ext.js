@@ -14,7 +14,7 @@ const th = {
   send: 'ส่ง', send_tip: 'ส่งรีวิวให้ Claude ทำต่อ', send_off: 'Claude ไม่ได้รอรีวิวอยู่ ใช้คัดลอกให้ Claude', send_menu: 'ส่งให้ Claude',
   sent: 'ส่งรีวิวแล้ว Claude ทำต่อได้เลย', send_failed: 'ส่งไม่ได้ ใช้คัดลอกให้ Claude แทน',
   missing_n: 'ยังไม่ได้ตอบ {n} ข้อ', unseen: 'มีอัปเดต ยังไม่ได้ดู', unpicked: 'ยังไม่เลือก', unread: 'ยังไม่อ่าน',
-  skip_rest: 'ข้ามที่เหลือ', go_back: 'กลับไปตอบ', skip_send: 'ข้ามที่เหลือแล้วส่ง', check_sub: 'ข้อที่ไม่มีความเห็น ติ๊ก ข้ามข้อนี้ หรือ อ่านแล้ว ที่แผงขวา',
+  skip_rest: 'ข้ามที่เหลือ', go_back: 'กลับไปตอบ', skip_send: 'ข้ามที่เหลือแล้วส่ง', check_sub: 'ข้อที่ไม่มีความเห็น ติ๊ก ข้ามข้อนี้ หรือ อ่านแล้ว ที่แผงขวา', check_sub_pane: 'ข้อที่ไม่มีความเห็น กด ข้ามข้อนี้ หรือ อ่านแล้ว ใต้หัวข้อ',
   pages: 'หน้ารีวิว', manage: 'จัดการหน้ารีวิว', live: 'ใช้อยู่', archived: 'เก็บแล้ว', page: 'หน้า', status: 'สถานะ', edited: 'แก้ไข',
   none_archived: 'ยังไม่มีหน้าที่เก็บไว้', no_pages: 'ไม่มีหน้า', old: 'เลือกที่ไม่ได้แก้เกิน 30 วัน', picked_n: 'เลือก {n} หน้า',
   archive: 'เก็บ', restore: 'เอากลับมา', delete: 'ลบ', close: 'ปิด', cancel: 'ยกเลิก', done_n: '{verb} {n} หน้าแล้ว', skipped: 'ข้าม {name} {why}',
@@ -25,7 +25,7 @@ const en = {
   send: 'Send', send_tip: 'Send the review to Claude', send_off: 'Claude isn’t waiting for a review; copy it instead', send_menu: 'Send to Claude',
   sent: 'Review sent, Claude can carry on', send_failed: 'Couldn’t send; copy it for Claude instead',
   missing_n: '{n} not answered yet', unseen: 'updated, not looked at', unpicked: 'not picked', unread: 'not read',
-  skip_rest: 'Skip the rest', go_back: 'Go back', skip_send: 'Skip the rest and send', check_sub: 'With nothing to say, tick skip or read in the panel',
+  skip_rest: 'Skip the rest', go_back: 'Go back', skip_send: 'Skip the rest and send', check_sub: 'With nothing to say, tick skip or read in the panel', check_sub_pane: 'With nothing to say, press skip or read under the question',
   pages: 'Review pages', manage: 'Manage review pages', live: 'In use', archived: 'Archived', page: 'Page', status: 'Status', edited: 'Edited',
   none_archived: 'Nothing archived yet', no_pages: 'No pages', old: 'Pick those not edited for 30 days', picked_n: '{n} picked',
   archive: 'Archive', restore: 'Bring back', delete: 'Delete', close: 'Close', cancel: 'Cancel', done_n: '{verb} {n} pages', skipped: 'skipped {name} {why}',
@@ -54,6 +54,18 @@ export function inboxBases(here, ports = PORTS) {
   let same = [];
   try { same = /^https?:$/.test(new URL(here).protocol) ? ports.map(port => ({ port, base: new URL(`../_inbox/${port}/`, here).href, remote: true })) : []; } catch { same = []; }
   return [same, ports.map(port => ({ port, base: `http://127.0.0.1:${port}/` }))].filter(list => list.length);
+}
+
+/*
+ * window.workbench, for Claude reading the tab with a JS call (the browser pane's picker can't see into frames):
+ * review() is the text คัดลอกให้ Claude copies, reviewJson() the draft ส่ง posts to inbox.py ({slug, review}).
+ */
+export function workbenchApi({ store, host, stamp = {} }) {
+  return {
+    version: stamp.version || '',
+    review: () => store.exportMd(store.slug),
+    reviewJson: async () => ({ slug: store.slug, review: await store.review(false, host.missing()) }),
+  };
 }
 
 export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch?.bind(globalThis), here = globalThis.location?.href, timeout = 600 }) {
@@ -139,7 +151,7 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
     return true;
   };
   function openCheck() {
-    const m = modal(`<div class="box narrow">${missHtml(false)}<p class="k-sub">${esc(w('check_sub'))}</p>
+    const m = modal(`<div class="box narrow">${missHtml(false)}<p class="k-sub">${esc(w(host.pane ? 'check_sub_pane' : 'check_sub'))}</p>
       <div class="row"><button class="k-btn" data-goto="${host.missing()[0]}">${esc(w('go_back'))}</button><button class="k-btn k-primary" data-skipsend>${esc(w('skip_send'))}</button></div></div>`, { onClick: goto });
     $('[data-skipsend]', m).onclick = async () => { m.remove(); await host.skipRest(); send(true); };
   }
@@ -277,6 +289,7 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
     copied: h => { store.markSent(); h.reloadBoards(); },
     start(h) {
       host = h;
+      if (globalThis.window) { window.workbench = workbenchApi({ store, host: h, stamp }); }
       renderSend();
       store.onWrite(pushDraft);
       findInbox();

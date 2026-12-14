@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DOMParser } from 'linkedom';
 import { LocalStore } from '../src/workbench/local-store.js';
 import { upgrade, fromReviewJson, reviewJson, syncNotes } from '../src/workbench/state.js';
-import { createExt, inboxBases } from '../src/workbench/ext.js';
+import { createExt, inboxBases, workbenchApi } from '../src/workbench/ext.js';
 import { srcHash, stamp, behindLine } from '../stamp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -350,4 +350,18 @@ test('a phone opens a step 1:1 unless an option has several screens, on the phon
   assert.deepEqual([phoneTools(true, ['hand', 'use']), phoneTools(false, ['hand', 'use'])], [['hand', 'use', 'pin'], ['hand', 'use']]);
   const s = pinchStep(pinchOf({ x: 100, y: 100 }, { x: 200, y: 100 }), pinchOf({ x: 90, y: 120 }, { x: 290, y: 120 }));
   assert.deepEqual(s, { dx: 40, dy: 20, factor: 2, cx: 190, cy: 120 });
+});
+
+test('window.workbench: review() is the text คัดลอกให้ Claude copies, reviewJson() the draft ส่ง posts to inbox.py', async () => {
+  const { store } = env();
+  const b = await store.board(store.slug);
+  await store.pick(store.slug, 3, b.rounds[2].steps[0].key, { options: ['B'], seen: false });
+  const api = workbenchApi({ store, host: { missing: () => [2, 3] }, stamp: { version: '9.9.9' } });
+  assert.equal(api.version, '9.9.9');
+  const text = await api.review();
+  assert.equal(text, await store.exportMd());
+  assert.match(text, /→ B/);
+  const { slug, review } = await api.reviewJson();
+  assert.equal(slug, '2610-90-wb-demo');
+  assert.deepEqual([review.sent, review.missing, review.text], [false, [2, 3], text]);
 });

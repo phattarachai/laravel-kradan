@@ -144,6 +144,12 @@ img.k-logo { background: none; }
 .qhead h1 { margin: 0; font-size: calc(22px / var(--lz, 1)); line-height: 1.35; font-weight: 600; }
 .qhead .qsub { margin: calc(6px / var(--lz, 1)) 0 0; font-size: calc(15px / var(--lz, 1)); line-height: 1.55; color: var(--mute); }
 .qhead .upd { margin-top: calc(6px / var(--lz, 1)); font-size: calc(13px / var(--lz, 1)); color: var(--upd); font-weight: 500; }
+.k-qseenw:empty { display: none; }
+.qhead .k-qseenw { margin-top: calc(10px / var(--lz, 1)); }
+.k-form .k-qseenw { margin-top: 16px; }
+.k-qseen { border: 1px solid var(--line); background: #fff; border-radius: .55em; padding: .2em .8em; font: inherit; font-size: calc(13px / var(--lz, 1)); color: var(--mute); cursor: pointer; }
+.k-form .k-qseen { font-size: 15px; }
+.k-qseen.on { color: var(--k-accent); border-color: var(--k-accent); }
 .qhead .qopt { margin-top: calc(10px / var(--lz, 1)); font-size: calc(14px / var(--lz, 1)); line-height: 1.5; }
 .qhead .qopt b { font-weight: 600; }
 .qhead .qopt span { color: var(--mute); }
@@ -185,6 +191,11 @@ figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none
 .boxmark { position: absolute; border: calc(2px / var(--z, 1)) solid var(--pin); background: rgba(232,89,12,.07); border-radius: calc(3px / var(--z, 1)); }
 .boxmark[data-pin] { pointer-events: auto; cursor: pointer; }
 .boxmark b { position: absolute; left: calc(-2px / var(--z, 1)); top: 0; transform: translateY(-100%); background: var(--pin); color: #fff; font-size: calc(11px / var(--z, 1)); font-weight: 600; padding: 0 .45em; border-radius: .3em .3em 0 0; }
+/* my own pin's ×: on hover, deletes it without opening it */
+.pinx { display: none; position: absolute; top: calc(-7px / var(--z, 1)); right: calc(-9px / var(--z, 1)); width: calc(16px / var(--z, 1)); height: calc(16px / var(--z, 1)); padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: #fff; font: 600 calc(12px / var(--z, 1)) / 1 system-ui, sans-serif; place-items: center; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.boxmark .pinx { top: calc(-8px / var(--z, 1)); right: calc(-8px / var(--z, 1)); }
+.pinmark:hover .pinx, .boxmark:hover .pinx, .pinx:focus-visible { display: grid; }
+.pinx:hover { background: #c92a2a; }
 .pinmark.hl, .boxmark.hl { outline: calc(3px / var(--z, 1)) solid rgba(232,89,12,.35); outline-offset: calc(2px / var(--z, 1)); }
 .pinmark[data-tip]:hover::after, .boxmark[data-tip]:hover::after { display: none; }
 .handle { position: absolute; top: 0; right: calc(-16px / var(--z, 1)); width: calc(16px / var(--z, 1)); height: 100%; cursor: ew-resize; display: grid; place-items: center; }
@@ -722,3 +733,6 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
   /* a pin's note and thread open under the bar, clear of the keyboard */
   .k-pop, .k-pop.k-tpop { left: 8px !important; right: 8px; top: 56px !important; width: auto; }
 }
+
+/* ---------- ?host=pane: the canvas alone, in the Claude desktop app's browser pane ---------- */
+.k-pane .k-bar [data-act="side"], .k-pane .k-bar [data-act="panel"], .k-pane #minib, .k-pane #sync, .k-pane #presentb, .k-pane .k-rsz { display: none !important; }
