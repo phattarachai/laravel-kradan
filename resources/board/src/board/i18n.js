@@ -54,11 +54,13 @@ const th = {
   search: 'ค้นหาชื่อ เลขงาน หรือหัวข้อ', open: 'เปิดอยู่', history: 'ประวัติ', board: 'กระดาน', last_push: 'อัปเดตล่าสุด',
   answered: 'ตอบแล้ว', viewers: 'คนดู', no_boards: 'ยังไม่มีกระดาน', no_match: 'ไม่พบกระดานที่ตรงกับ “{q}”',
   people_n: '{n} คน', nobody: 'ยังไม่มีคนตอบ',
+  pane_full: 'เปิดแบบเต็ม มีรายการข้อ แผงขวา และเครื่องมือ', frame_step: 'ข้อ {n}', screen_n: 'จอ {n}', pin_remove: 'ลบโน้ตนี้',
 };
 
 const en = {
   tweaks: 'Tweaks', tweak_scope: 'Apply to', tweak_all: 'All options', tweak_only: 'Only option {k}', tweak_reset: 'Back to default', tweak_on: 'on', tweak_off: 'off', tweak_own: 'Option {k}: {v}',
   tweak_only_sub: 'Changes here apply to option {k} only', tweak_free: 'Pick a colour',
+  pane_full: 'Open the full workbench: steps, panel and tools', frame_step: 'Step {n}', screen_n: 'Screen {n}', pin_remove: 'Delete this note',
   side: 'Steps', panel: 'Options and comments', prev: 'Previous', next: 'Next',
   mode_options: 'Compare options', mode_sizes: 'Compare screen sizes', mode_real: 'Real size, drag the right edge to resize', mode_real_short: 'Real size',
   view_menu: 'View and screen size', view_mode: 'View', view_device: 'Screen',

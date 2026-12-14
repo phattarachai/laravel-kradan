@@ -72,6 +72,7 @@ const IC = {
   present: '<path d="M8 5.5v13l11-6.5z"/>',
   pdf: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
+  full: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>',
 };
 const svg = (k, inner = IC[k]) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 const ib = (attrs, k, tip, end = false) => `<button class="k-ib" ${attrs} data-tip="${esc(tip)}" ${end ? 'data-tip-end' : ''}>${svg(k)}</button>`;
@@ -86,10 +87,15 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const caps = { multiUser: true, presence: true, decide: true, ...(api.caps || {}) };
   /* where frames load from: the store may serve them same-origin (the workbench), else the sandboxed signed prefix */
   const hosting = api.frames || {};
-  /* the view a board opens at; the workbench keeps its own (fit, side by side when it fits) */
-  const DEF = { zoom: '100', arr: 'col', ...(ext.view || {}) };
-  const ME = boot.user || {};
   const Q = new URLSearchParams(location.search);
+  /* ?host=pane: the board inside the Claude desktop app's browser pane (owner, 2026-12-14). The pane has its own
+     point-and-comment and is narrow, so only the canvas stays: no step list, panel, minimap, tool bar or copy; each
+     option at one device, side by side; ข้าม and อ่านแล้ว under the question. Pins, เลือก, the pager, the view
+     button and the host's own bar (ส่ง) stay. Without it the board is as it was */
+  const PANE = Q.get('host') === 'pane';
+  /* the view a board opens at; the workbench keeps its own (fit, side by side when it fits) */
+  const DEF = { zoom: '100', arr: 'col', ...(ext.view || {}), ...(PANE ? { zoom: 'fit', arr: 'row' } : {}) };
+  const ME = boot.user || {};
   let B = boot.board;
   const LATEST = () => B.rounds.at(-1)?.number;
   let R = B.rounds.find(r => r.number === B.current) || B.rounds.at(-1);
@@ -115,10 +121,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     opt: Q.get('opt') || '',
     w: +Q.get('w') || 0,
     sync: Q.get('sync') !== 'off',
-    side: Q.get('side') !== 'off',
-    panel: Q.get('panel') !== 'off',
-    tool: TOOLS.includes(Q.get('tool')) ? Q.get('tool') : 'hand',
-    mini: Q.get('mini') !== 'off',
+    side: !PANE && Q.get('side') !== 'off',
+    panel: !PANE && Q.get('panel') !== 'off',
+    tool: (PANE ? VIEW_TOOLS : TOOLS).includes(Q.get('tool')) ? Q.get('tool') : 'hand',
+    mini: !PANE && Q.get('mini') !== 'off',
   };
   const view = { x: 32, y: 32, z: 1 };
 
@@ -207,33 +213,41 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   /* ---------- url ---------- */
   /* query params that belong to the host, kept on every URL the board writes (the workbench's ?page=) */
-  const kept = () => Object.fromEntries((ext.keepParams || []).filter(k => Q.get(k)).map(k => [k, Q.get(k)]));
+  const kept = () => ({ ...Object.fromEntries((ext.keepParams || []).filter(k => Q.get(k)).map(k => [k, Q.get(k)])), ...(PANE ? { host: 'pane' } : {}) });
   let urlTimer;
   function writeUrl() {
     clearTimeout(urlTimer);
-    urlTimer = setTimeout(() => {
-      const p = new URLSearchParams(kept());
-      if (OLD()) { p.set('round', R.number); }
-      p.set('step', ui.step);
-      if (ui.mode !== 'options' && !modeAuto) { p.set('mode', ui.mode); }
-      if (ui.dev.length) { p.set('dev', ui.dev.join(',')); }
-      if (ui.zoom !== DEF.zoom && !(phone && ui.zoom === 'fit')) { p.set('zoom', ui.zoom); }
-      if (ui.arr !== DEF.arr) { p.set('arr', ui.arr); }
-      if (ui.opt) { p.set('opt', ui.opt); }
-      if (ui.mode === 'real' && ui.w) { p.set('w', ui.w); }
-      if (!ui.sync) { p.set('sync', 'off'); }
-      if (ui.tool !== 'hand') { p.set('tool', ui.tool); }
-      if (!ui.mini) { p.set('mini', 'off'); }
-      if (!ui.side) { p.set('side', 'off'); }
-      if (!ui.panel) { p.set('panel', 'off'); }
-      if (presenting) { p.set('present', presenter.state.n); }
-      if (show) { p.set('present', ui.step); }
-      history.replaceState(null, '', '?' + p.toString());
-    }, 150);
+    urlTimer = setTimeout(() => history.replaceState(null, '', '?' + urlParams().toString()), 150);
+  }
+  /* the view as query params; pane mode stands for side, panel and mini off, so it doesn't write them */
+  function urlParams() {
+    const p = new URLSearchParams(kept());
+    if (OLD()) { p.set('round', R.number); }
+    p.set('step', ui.step);
+    if (ui.mode !== 'options' && !modeAuto) { p.set('mode', ui.mode); }
+    if (ui.dev.length) { p.set('dev', ui.dev.join(',')); }
+    if (ui.zoom !== DEF.zoom && !(phone && ui.zoom === 'fit')) { p.set('zoom', ui.zoom); }
+    if (ui.arr !== DEF.arr) { p.set('arr', ui.arr); }
+    if (ui.opt) { p.set('opt', ui.opt); }
+    if (ui.mode === 'real' && ui.w) { p.set('w', ui.w); }
+    if (!ui.sync) { p.set('sync', 'off'); }
+    if (ui.tool !== 'hand') { p.set('tool', ui.tool); }
+    if (!PANE && !ui.mini) { p.set('mini', 'off'); }
+    if (!PANE && !ui.side) { p.set('side', 'off'); }
+    if (!PANE && !ui.panel) { p.set('panel', 'off'); }
+    if (presenting) { p.set('present', presenter.state.n); }
+    if (show) { p.set('present', ui.step); }
+    return p;
+  }
+  /* out of pane mode: the same view in the full board */
+  function fullUrl() {
+    const p = urlParams();
+    p.delete('host');
+    return '?' + p.toString();
   }
 
   /* ---------- shell ---------- */
-  root.innerHTML = `<div class="k-app" id="app">
+  root.innerHTML = `<div class="k-app ${PANE ? 'k-pane' : ''}" id="app">
     <header class="k-bar">
       ${ib('data-act="side"', 'side', t('side'))}
       ${corner(boot)}
@@ -257,7 +271,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       ${ib('data-act="panel"', 'panel', t('panel'), true)}
       <span id="statusb"></span>
       <span class="k-extbar" id="extbar"></span>
-      ${ib('data-act="copy"', 'copy', t('copy'), true)}
+      ${PANE ? ib('data-act="unpane" id="fullb"', 'full', t('pane_full'), true) : ib('data-act="copy"', 'copy', t('copy'), true)}
     </header>
     <nav class="k-side" id="side"></nav>
     <main class="k-canvas" id="canvas" data-drop="${esc(t('drop_here'))}"></main>
@@ -360,6 +374,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     applyEdits(f);
     applyStyles(f);
     if (styling?.f === f) { bridge.tell(f.ifr.contentWindow, 'style-mark', { sel: styling.sel, text: styling.text }); }
+    /* a live screen that never scrolls sends no scrolled, and its pins came only with someone's next write */
+    renderPins();
   }
   /* a page with no steps shows whole, at its own height */
   /* a page without steps opens fitted to its width, like a document, unless the URL asks for a zoom */
@@ -427,11 +443,17 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const d = DEV[dev];
     return { w: d.w, h: (dev === 'desktop' || dev === 'laptop') && shot.height ? shot.height : d.h };
   }
+  /* pane mode: only an option's screens made for that device (a crop is made for any), else its first */
+  function shotsAt(o, dev) {
+    if (!PANE) { return o.shots; }
+    const at = o.shots.filter(sh => sh.crop || !sh.show?.length || sh.show.includes(dev));
+    return at.length ? at : o.shots.slice(0, 1);
+  }
   function plan() {
     const st = step();
     if (ui.mode === 'options') {
       const dev = devsFor(st)[0];
-      return st.options.map(o => ({ opt: o, cells: o.shots.map(sh => ({ shot: sh, dev })) }));
+      return st.options.map(o => ({ opt: o, cells: shotsAt(o, dev).map(sh => ({ shot: sh, dev })) }));
     }
     /* every option at every size, one row per screen, so B is there to compare too (owner, 2026-10-30) */
     if (ui.mode === 'sizes') {
@@ -684,6 +706,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     $('#panel').scrollTop = scroll;
     renderThread();
     items.markRows();
+    paintSeen();
   }
   /* ปรับ: the step's levers under its options. Swatches for a colour (a free picker when the page gives none), a
      segmented control for a choice, a switch, a slider with its value; each with a reset. With two options or more,
@@ -749,12 +772,13 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (c.style) { return `<div class="k-at"><span class="k-pnum edit">${styleMark(c.style)}</span>${esc([p.option, dev, c.style.text ? `“${c.style.text}”` : ''].filter(Boolean).join(' '))} ${esc(styleWords(c.style, t('style_moved')))}</div>`; }
     return `<div class="k-at" data-pinref="${c.id}"><span class="k-pnum ${p.box ? 'box' : ''}">${pinNo(c)}</span>${esc([p.option, dev, p.text ? `“${p.text}”` : ''].filter(Boolean).join(' '))}</div>`;
   }
-  /* in the pin's popover (pop) the reply box is always open, and editing happens in the panel */
+  /* in the pin's popover (pop) the reply box is always open, and my own comment edits in place there too, so a pin
+     never needs the panel (owner, 2026-12-14) */
   function commentHtml(c, top, pop = false) {
     const mine = c.mine ?? isMe(c.user);
     /* small actions are icons with a tooltip (owner, 2026-10-28) */
     const act = (attr, k, label) => `<button ${attr}="${c.id}" data-tip="${esc(label)}" aria-label="${esc(label)}">${svg(k)}</button>`;
-    const acts = CAN_WRITE() ? [top && !pop && caps.multiUser ? act('data-reply', 'reply', t('reply')) : '', mine && !c.edit && !c.style && !pop ? act('data-cedit', 'pencil', t('edit')) : '', mine && typeof c.id === 'number' ? act('data-cdel', 'trash', t('delete')) : ''].join('') : '';
+    const acts = CAN_WRITE() ? [top && !pop && caps.multiUser ? act('data-reply', 'reply', t('reply')) : '', mine && !c.edit && !c.style && c.body ? act('data-cedit', 'pencil', t('edit')) : '', mine && typeof c.id === 'number' ? act('data-cdel', 'trash', t('delete')) : ''].join('') : '';
     const edited = c.updated_at && c.created_at && Date.parse(c.updated_at) - Date.parse(c.created_at) > 1000 ? ` · ${t('edited')}` : '';
     return `<div class="k-cm" ${pop ? '' : `id="c-${c.id}"`} data-cid="${c.id}">${avatar(c.user, { tip: c.user.name })}<div class="h"><b>${esc(c.user.name)}</b><span data-tip="${esc(shortDate(c.created_at, true))}">${esc(when(c.created_at))}${edited}</span>${acts ? `<span class="acts">${acts}</span>` : ''}</div>
       ${where(c)}${c.body ? `<div class="b">${esc(c.body)}</div>` : ''}
@@ -769,12 +793,15 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (!$('textarea', box)) { box.innerHTML = composer(id, t('reply_ph')); }
     if (focus) { $('textarea', box).focus(); }
   }
-  function openEdit(id, focus = true) {
+  /* in the panel, or in a pin's popover (root) */
+  function openEdit(id, focus = true, root = $('#panel')) {
     const c = COMMENTS.flatMap(x => [x, ...(x.replies || [])]).find(x => x.id === id);
-    const b = $(`#c-${id} > .b`);
+    const b = root && $(`[data-cid="${id}"] > .b`, root);
     if (!c || !b) { return; }
     b.innerHTML = `<form class="k-compose" data-editform="${c.id}"><textarea rows="2">${esc(c.body)}</textarea><button class="k-btn" type="submit">${t('save')}</button></form>`;
-    if (focus) { $('textarea', b).focus(); }
+    const ta = $('textarea', b);
+    grow(ta);
+    if (focus) { ta.focus(); ta.setSelectionRange?.(ta.value.length, ta.value.length); }
   }
   const composer = (parent, ph = t('comment_ph')) => `<form class="k-compose" data-compose="${parent}"><textarea rows="1" placeholder="${esc(ph)}"></textarea><button class="k-btn" type="submit">${t('send')}</button></form>`;
 
@@ -792,14 +819,14 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const groups = plan();
     cv.innerHTML = `<div class="k-board" id="board">${questionHtml(st)}<div class="grps" id="grps">${groups.map((g, gi) => groupHtml(st, g, gi)).join('')}</div></div>
       <div class="k-hint">${t('hint')}</div>
-      <div class="k-tools" id="tools">${toolbar()}</div>
+      ${PANE ? '' : `<div class="k-tools" id="tools">${toolbar()}</div>`}
       <div class="k-mini ${ui.mini ? '' : 'off'}" id="mini"><div class="k-mini-in"></div></div>`;
     setTool((CAN_WRITE() || ['hand', 'use'].includes(ui.tool)) && (!phone || phoneTools(CAN_WRITE(), VIEW_TOOLS).includes(ui.tool)) ? ui.tool : 'hand');
     frames = [];
     $$('figure.k-fr', cv).forEach(fig => {
       const g = groups[+fig.dataset.g], c = g.cells[+fig.dataset.c];
       const f = { fig, scr: $('.scr', fig), cell: c, opt: g.opt, size: frameSize(c.dev, c.shot), crop: c.shot.crop ? { x: 0, y: 0, w: 0, h: 0 } : null, scrollY: 0 };
-      const ifr = newFrame();
+      const ifr = newFrame({ title: f.scr.getAttribute('aria-label') });
       f.ifr = ifr;
       $('.scr', fig).prepend(ifr);
       if (f.crop) { ifr.style.width = f.size.w + 'px'; ifr.style.height = '1200px'; }
@@ -827,7 +854,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       ${st.group && st.group !== st.title ? `<div class="k-kicker">${esc(st.group)}</div>` : ''}<h1>${esc(st.title)}</h1>
       ${looked.upd.has(ui.step) ? `<div class="upd">${isNew(st) ? t('new_since') : t('updated_since')}</div>` : ''}
       ${st.sub ? `<p class="qsub">${esc(st.sub)}</p>` : ''}
-      <div class="k-ol">${formOptions(st)}</div></div></div>`;
+      <div class="k-ol">${formOptions(st)}</div>${seenSlot(st)}</div></div>`;
     fitForm();
   }
   /* the card opens as large as the canvas comfortably holds, whatever the screens' zoom was */
@@ -895,8 +922,24 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       ? `<span class="k-optsw">${st.options.map(x => `<button class="key ${x === o ? 'on' : ''}" data-showopt="${esc(x.key)}">${esc(x.key)}</button>`).join('')}</span>` : '';
     return `<header class="qhead"><div class="qin">${st.group && st.group !== st.title ? `<div class="kick">${esc(st.group)}</div>` : ''}<h1>${esc(st.title)}</h1>
       ${looked.upd.has(n) ? `<div class="upd">${isNew(st) ? t('new_since') : t('updated_since')}</div>` : ''}
-      ${st.sub ? `<p class="qsub">${esc(st.sub)}</p>` : ''}
+      ${st.sub ? `<p class="qsub">${esc(st.sub)}</p>` : ''}${seenSlot(st)}
       ${o ? `<div class="qopt">${keys}<b>${esc(o.key)} ${esc(o.label)}</b>${phone && CAN_PICK() ? qpick(st, o) : ''}${o.trade ? `<br><span>${esc(o.trade)}</span>` : ''}</div>` : ''}</div></header>`;
+  }
+  /* pane mode has no panel, so ข้ามข้อนี้ (or อ่านแล้ว) sits under the question; a step remarked on needs no อ่านแล้ว */
+  function seenHtml(st) {
+    if (!CAN_PICK() || (!st.pickable && remarkedBy(ME.id, st.key))) { return ''; }
+    const on = mySeen(st.key);
+    return `<button class="k-qseen ${on ? 'on' : ''}" data-seentoggle aria-pressed="${on}" ${st.pickable ? `data-tip="${esc(t('skip_sub'))}"` : ''}>${on ? '✓ ' : ''}${esc(st.pickable ? t('skip') : t('read'))}</button>`;
+  }
+  const seenSlot = st => (PANE ? `<div class="k-qseenw" data-seenw>${seenHtml(st)}</div>` : '');
+  function paintSeen() { $$('[data-seenw]').forEach(w => { w.innerHTML = seenHtml(step()); }); }
+  /* what an outside pointer reads on a frame (the desktop app's element picker stops at the iframe): which step,
+     option, device and screen, as the frame's label and its iframe's title */
+  function frameLabel(n, st, o, cell, many = o.shots.length > 1) {
+    const shot = o.shots.indexOf(cell.shot), size = frameSize(cell.dev, cell.shot);
+    return [t('frame_step', { n }) + (st.pickable ? '' : ` ${st.title}`), st.pickable ? [o.key, o.label].filter(Boolean).join(' ') : '',
+      cell.dev === 'slide' ? '' : `${devName(cell.dev)} ${size.w}`, many ? cell.shot.cap || t('screen_n', { n: shot + 1 }) : '']
+      .filter(Boolean).join(' · ');
   }
   /* on a phone, 1:1 picks the option on show from the canvas too, as the option heads do side by side */
   const qpick = (st, o) => { const on = myKeys(st.key).includes(o.key); return `<button class="k-qpick ${on ? 'on' : ''}" data-pick="${esc(o.key)}">${on ? t('picked') : t('pick')}</button>`; };
@@ -907,11 +950,13 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
          <span class="k-headwho">${pickers(st.key, g.opt.key, '')}</span>
          ${CAN_PICK() ? `<button class="pick" data-pick="${esc(g.opt.key)}">${picked ? t('picked') : t('pick')}</button>` : ''}</div>${g.opt.trade ? `<div class="grp-t">${esc(g.opt.trade)}</div>` : ''}`
       : (g.shotCap ? `<div class="grp-h"><span class="lbl">${esc(g.shotCap)}</span></div>` : '');
-    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}" data-lk="${esc(frameKey(ui.mode, g.opt.key, c.dev, Math.max(0, g.opt.shots.indexOf(c.shot))))}">
+    /* a screen number in the label only when this option shows more than one screen */
+    const many = ui.mode === 'sizes' ? g.opt.shots.length > 1 : new Set(g.cells.map(c => c.shot)).size > 1;
+    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}" data-lk="${esc(frameKey(layoutMode(), g.opt.key, c.dev, Math.max(0, g.opt.shots.indexOf(c.shot))))}">
         <figcaption><span class="cap">${esc(ui.mode === 'sizes' ? '' : c.shot.cap)}</span><span class="dim tnum"></span></figcaption>
-        <div class="vp ${c.shot.crop ? 'crop' : c.dev}"><div class="scr"><div class="k-flayer"><div class="k-flin"></div></div><div class="pinlayer"></div></div>${ui.mode === 'real' ? `<div class="handle" data-tip="${esc(t('drag_width'))}"></div>` : ''}</div>
+        <div class="vp ${c.shot.crop ? 'crop' : c.dev}"><div class="scr" role="group" aria-label="${esc(frameLabel(ui.step, st, g.opt, c, many))}" data-step="${ui.step}" data-option="${esc(g.opt.key)}" data-device="${esc(c.dev)}" data-shot="${Math.max(0, g.opt.shots.indexOf(c.shot)) + 1}"><div class="k-flayer"><div class="k-flin"></div></div><div class="pinlayer"></div></div>${ui.mode === 'real' ? `<div class="handle" data-tip="${esc(t('drag_width'))}"></div>` : ''}</div>
       </figure>`).join('');
-    return `<section class="grp ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}" data-lk="${esc(groupKey(ui.mode, g.opt.key, gi))}">${head}<div class="shots">${cells}<div class="k-ilayer" data-opt="${esc(g.opt.key)}"></div></div></section>`;
+    return `<section class="grp ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}" data-lk="${esc(groupKey(layoutMode(), g.opt.key, gi))}">${head}<div class="shots">${cells}<div class="k-ilayer" data-opt="${esc(g.opt.key)}"></div></div></section>`;
   }
   /* a pick only changes marks; the canvas, its frames and the view stay as they are */
   function refreshPicks() {
@@ -989,6 +1034,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   /* a phone pans with one finger, so nothing there drags frames */
   const canArrange = () => !phone && ui.mode !== 'real' && !!$('#grps');
   const stepLayout = () => LAYOUT[step().key] || {};
+  /* pane mode's เทียบแบบ holds other frames than the full board's, so its moves are kept apart */
+  const layoutMode = () => (PANE && ui.mode === 'options' ? 'pane' : ui.mode);
   function applyLayout() {
     const lay = stepLayout();
     $$('#grps [data-lk]').forEach(el => {
@@ -996,7 +1043,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       el.style.translate = s ? `${s.x}px ${s.y}px` : '';
       el.classList.toggle('moved', !!s);
     });
-    $('#rearr').hidden = !canArrange() || !movedIn(lay, ui.mode);
+    $('#rearr').hidden = !canArrange() || !movedIn(lay, layoutMode());
   }
   /* the box around the board and every frame dragged out of it, in board pixels */
   function boardExtent() {
@@ -1098,12 +1145,15 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
   const docPoint = (f, x, y) => (f.crop ? { x: x + f.crop.x, y: y + f.crop.y } : { x, y });
   const pinMatches = (c, f) => c.pin && c.step === step().key && (c.pin.option || '') === (f.opt.key || '') && c.pin.device === f.cell.dev && c.pin.src === frameSrc(f);
+  /* my own pin has an × on hover that deletes it without opening it (owner, 2026-12-14) */
+  const pinX = c => (CAN_WRITE() && (c.mine ?? isMe(c.user)) && typeof c.id === 'number'
+    ? `<button class="pinx" data-pinx="${c.id}" title="${esc(t('pin_remove'))}" aria-label="${esc(t('pin_remove'))}">×</button>` : '');
   function renderPins() {
     frames.forEach(f => {
       const sy = f.crop ? 0 : f.scrollY;
       $('.pinlayer', f.fig).innerHTML = pinned(step().key).filter(c => pinMatches(c, f)).map(c => c.pin.box
-        ? `<span class="boxmark" data-pin="${c.id}" style="left:${+c.pin.x}px;top:${+c.pin.y - sy}px;width:${+c.pin.box.w}px;height:${+c.pin.box.h}px" title="${esc(c.user.name)}"><b>${pinNo(c)}</b></span>`
-        : `<span class="pinmark" data-pin="${c.id}" style="left:${+c.pin.x}px;top:${+c.pin.y - sy}px" title="${esc(c.user.name)}">${pinNo(c)}</span>`).join('');
+        ? `<span class="boxmark" data-pin="${c.id}" style="left:${+c.pin.x}px;top:${+c.pin.y - sy}px;width:${+c.pin.box.w}px;height:${+c.pin.box.h}px" title="${esc(c.user.name)}"><b>${pinNo(c)}</b>${pinX(c)}</span>`
+        : `<span class="pinmark" data-pin="${c.id}" style="left:${+c.pin.x}px;top:${+c.pin.y - sy}px" title="${esc(c.user.name)}">${pinNo(c)}${pinX(c)}</span>`).join('');
     });
   }
   /* a pin's thread opens next to it on the canvas (owner's pick C), and stays in the panel too (A) */
@@ -1125,7 +1175,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (!c) { closeThread(); return; }
     popKeep.save(threadPop.el, 'pop');
     threadPop.el.innerHTML = `<div class="k-thread">${commentHtml(c, true, true)}</div>${CAN_WRITE() ? composer(c.id, t('reply_ph')) : ''}`;
-    popKeep.restore(threadPop.el, 'pop').forEach(grow);
+    popKeep.restore(threadPop.el, 'pop', what => { if (what.startsWith('edit:')) { openEdit(+what.slice(5), false, threadPop.el); } }).forEach(grow);
     const r = (threadPop.anchor.isConnected ? threadPop.anchor : $(`[data-pin="${c.id}"]`) || threadPop.anchor).getBoundingClientRect();
     const el = threadPop.el;
     el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.right + 10)) + 'px';
@@ -1511,14 +1561,15 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       st.pickable && key && CAN_PICK() ? item('pick', picked ? t('unpick', { k: key }) : t('pick_k', { k: key })) : '',
       '<hr>',
     ].join('') : '';
-    const tools = TOOLS.filter(k => CAN_WRITE() || VIEW_TOOLS.includes(k))
+    /* pane mode has no tool bar, minimap or copy, so the menu doesn't offer them either */
+    const tools = (PANE ? [] : TOOLS.filter(k => CAN_WRITE() || VIEW_TOOLS.includes(k)))
       .map(k => item(`tool:${k}`, t(`tool_${k}`), TOOL_KEYS[k], { check: ui.tool === k, ic: icon(k) })).join('');
     const el = document.createElement('div');
     el.className = 'k-ctx';
-    el.innerHTML = here + tools + '<hr>'
+    el.innerHTML = here + (tools ? tools + '<hr>' : '')
       + item('fit', t('fit').replace(/ \(.*\)/, ''), '⇧1', { ic: icon('fit') }) + item('z100', t('view_100'), '⇧0', { ic: '<span class="k-one">100</span>' })
-      + item('mini', t('mini').replace(/ \(.*\)/, ''), 'M', { check: ui.mini, ic: icon('mini') })
-      + '<hr>' + item('copy', t('copy')) + (ext.menu ? ext.menu(host, item) : '')
+      + (PANE ? '' : item('mini', t('mini').replace(/ \(.*\)/, ''), 'M', { check: ui.mini, ic: icon('mini') }))
+      + '<hr>' + (PANE ? '' : item('copy', t('copy'))) + (ext.menu ? ext.menu(host, item) : '')
       + `<div class="foot">${esc(t('browser_menu'))}</div>`;
     document.body.appendChild(el);
     el.style.left = Math.min(x, innerWidth - el.offsetWidth - 8) + 'px';
@@ -1781,7 +1832,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const shot = o.shots[s.shi], dev = shot.crop ? (ui.dev[0] || stepDevs(st)[0] || 'desktop') : (ui.dev[0] || shot.show?.[0] || stepDevs(st)[0] || 'desktop');
     const f = { opt: o, cell: { shot, dev }, size: frameSize(dev === 'slide' ? 'desktop' : dev, shot), crop: shot.crop ? { x: 0, y: 0, w: 0, h: 0 } : null, scrollY: 0 };
     stage.innerHTML = '<div class="k-showclip"></div>';
-    const ifr = newFrame({ tabIndex: -1 });
+    const ifr = newFrame({ tabIndex: -1, title: frameLabel(s.si + 1, st, o, f.cell) });
     f.ifr = ifr;
     ifr.style.width = f.size.w + 'px';
     ifr.style.height = (f.crop ? 1200 : f.size.h) + 'px';
@@ -1943,7 +1994,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (moved) { presence?.moved(); }
   }
   function toolKey(code) {
-    const tool = TOOLS.find(k => `Key${TOOL_KEYS[k]}` === code);
+    const tool = (PANE ? VIEW_TOOLS : TOOLS).find(k => `Key${TOOL_KEYS[k]}` === code);
     if (tool) { setTool(tool); writeUrl(); return true; }
     if (code === 'KeyM') { toggleMini(); return true; }
     return false;
@@ -2023,6 +2074,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   document.addEventListener('click', e => {
     const t0 = e.target.closest('button, a, .pinlayer, .pinmark, .boxmark, [data-goitem]');
     if (!t0) { return; }
+    if (t0.dataset.pinx) { removeComment(+t0.dataset.pinx); return; }
     if (t0.matches('.pinmark, .boxmark') && t0.dataset.pin) { openThread(+t0.dataset.pin, t0); focusComment(t0.dataset.pin, false); return; }
     if (t0.classList.contains('pinlayer')) {
       const f = frames.find(x => x.fig.contains(t0));
@@ -2038,6 +2090,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (d.step) { e.preventDefault(); setDrawer(null); go(+d.step); return; }
     if (d.tool) { setTool(d.tool); writeUrl(); return; }
     if (d.pick) { togglePick(d.pick); return; }
+    if (d.seentoggle !== undefined) { setPicks([], !mySeen(step().key)); return; }
     if (d.showopt) { ui.opt = d.showopt; render(); return; }
     if (d.twset !== undefined) { saveTweak(d.twset, d.v); return; }
     if (d.twreset !== undefined) { saveTweak(d.twreset, undefined, true); return; }
@@ -2052,7 +2105,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (d.pickclear !== undefined) { setPicks([]); return; }
     if (d.reply) { openReply(d.reply); return; }
     if (d.cdel) { removeComment(+d.cdel); return; }
-    if (d.cedit) { openEdit(+d.cedit); return; }
+    if (d.cedit) { openEdit(+d.cedit, true, t0.closest('.k-tpop') || $('#panel')); return; }
     const act = d.act;
     if (act && ext.act?.(act, host, t0)) { return; }
     if (act === 'prev') { go(ui.step - 1); }
@@ -2061,7 +2114,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (act === 'mini') { toggleMini(); }
     if (act === 'arr') { ui.arr = $('#board')?.classList.contains('col') ? 'row' : 'col'; writeUrl(); if (ui.zoom === 'fit') { fit(); } else { $('#board')?.classList.toggle('col', ui.arr === 'col'); applyView(); } }
     if (act === 'fit') { ui.zoom = 'fit'; writeUrl(); fit(); }
-    if (act === 'rearr') { putLayout(step().key, withoutMode(stepLayout(), ui.mode)); if (ui.zoom === 'fit') { userMoved = false; fit(); } }
+    if (act === 'rearr') { putLayout(step().key, withoutMode(stepLayout(), layoutMode())); if (ui.zoom === 'fit') { userMoved = false; fit(); } }
     if (act === 'z100') { zoomCenter(1 / view.z); }
     if (act === 'zin') { zoomCenter(1.25); }
     if (act === 'zout') { zoomCenter(0.8); }
@@ -2078,6 +2131,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (act === 'rounds') { openRounds(t0); }
     if (act === 'latest') { location.href = roundUrl(B.rounds.at(-1), 1); }
     if (act === 'reload') { location.reload(); }
+    if (act === 'unpane') { location.href = fullUrl(); }
     if (act === 'present') { present(); }
     if (act === 'share') { openShare(t0); }
   });
@@ -2338,7 +2392,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const unanswered = () => STEPS.map((s, i) => i + 1).filter(n => !answeredBy(ME.id, STEPS[n - 1].key) || looked.upd.has(n));
   const host = {
     t, store: api, caps, boot,
-    board: () => B, round: () => R, steps: () => STEPS, step, old: OLD,
+    board: () => B, round: () => R, steps: () => STEPS, step, old: OLD, pane: PANE,
     go: n => go(n), renderSide: () => renderSide(), reloadBoards: () => loadBoards(),
     /* the steps this viewer hasn't answered, or whose update they haven't looked at (numbered from 1) */
     missing: unanswered,
