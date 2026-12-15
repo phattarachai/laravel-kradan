@@ -36,7 +36,7 @@
  *     wheel {x, y, dx, dy, zoom}   a wheel the page can't use: the board pans or zooms instead
  *     contextmenu {x, y}           right-click (Shift + right-click keeps the browser's menu)
  *     pointerdown {}               a press inside the page closes the board's menus
- *     key {code, key, up}          Space and the tool keys, outside the page's own inputs
+ *     key {code, key, up}          Space, the tool keys, 1–9 and ←/→, outside the page's own inputs
  *     hash {hash}                  the page's hash changed
  *     resized {width, height}      the page grew or shrank after load (mermaid, images, fonts)
  *
@@ -523,7 +523,10 @@ export function createAgent({ win, doc, parentOrigin }) {
     return false;
   }
   const inField = t => !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
-  const TOOL_KEYS = ['Space', 'KeyH', 'KeyV', 'KeyE', 'KeyC', 'KeyL', 'KeyN', 'KeyT', 'KeyP', 'KeyA', 'KeyR', 'KeyO', 'KeyM', 'KeyF', 'Escape'];
+  const TOOL_KEYS = ['Space', 'KeyH', 'KeyV', 'KeyG', 'KeyE', 'KeyC', 'KeyL', 'KeyN', 'KeyT', 'KeyP', 'KeyA', 'KeyR', 'KeyO', 'KeyM', 'KeyF', 'Escape',
+    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
+  /* told to the board but left to the page too: in เลื่อนดู they change step, on the canvas they scroll the page */
+  const NAV_KEYS = ['ArrowLeft', 'ArrowRight'];
 
   function listen() {
     win.addEventListener('message', onMessage);
@@ -540,8 +543,10 @@ export function createAgent({ win, doc, parentOrigin }) {
     });
     win.addEventListener('pointerdown', () => emit('pointerdown'));
     win.addEventListener('keydown', e => {
-      if (inField(e.target) || e.metaKey || e.ctrlKey || e.altKey || !TOOL_KEYS.includes(e.code)) { return; }
-      e.preventDefault();
+      if (inField(e.target) || e.metaKey || e.ctrlKey || e.altKey) { return; }
+      const nav = NAV_KEYS.includes(e.code);
+      if (!nav && !TOOL_KEYS.includes(e.code)) { return; }
+      if (!nav) { e.preventDefault(); }
       emit('key', { code: e.code, key: e.key, shift: e.shiftKey, up: false });
     });
     win.addEventListener('keyup', e => { if (e.code === 'Space') { emit('key', { code: e.code, key: e.key, up: true }); } });

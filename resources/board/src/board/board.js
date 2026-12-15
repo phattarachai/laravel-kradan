@@ -32,9 +32,12 @@ const DEV = {
 };
 const DEV_ORDER = ['desktop', 'laptop', 'tablet', 'phone'];
 /* toolbar A (owner's pick, item 11): look, then mark the screens, then add to the board */
-const TOOLS = ['hand', 'use', 'pin', 'edit', 'style', ...DRAW_TOOLS];
-const TOOL_KEYS = { hand: 'H', use: 'V', pin: 'C', edit: 'E', style: 'L', note: 'N', text: 'T', pen: 'P', arrow: 'A', rect: 'R', ellipse: 'O' };
+const TOOLS = ['hand', 'use', 'arrange', 'pin', 'edit', 'style', ...DRAW_TOOLS];
+const TOOL_KEYS = { hand: 'H', use: 'V', arrange: 'G', pin: 'C', edit: 'E', style: 'L', note: 'N', text: 'T', pen: 'P', arrow: 'A', rect: 'R', ellipse: 'O' };
 const VIEW_TOOLS = ['hand', 'use'];
+/* frames move only with จัดเรียง picked: they used to move by accident from any header (owner, 2026-12-15) */
+const LOOK_TOOLS = ['hand', 'use', 'arrange'];
+const MODES = ['scroll', 'options', 'sizes', 'real'];
 const devName = d => (d === 'custom' ? t('width') : t(`dev_${d}`));
 
 const IC = {
@@ -46,6 +49,7 @@ const IC = {
   zout: '<path d="M6 12h12"/>', zin: '<path d="M6 12h12M12 6v12"/>',
   fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   arr: '<rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/>',
+  arrange: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
   sync: '<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>',
   mini: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="6" height="5" rx="1"/>',
   reload: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
@@ -113,7 +117,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   const ui = {
     step: Math.max(1, +Q.get('step') || 1),
-    mode: ['options', 'sizes', 'real'].includes(Q.get('mode')) ? Q.get('mode') : 'options',
+    /* เลื่อนดู is where a board opens (owner, 2026-12-15); a deck shows its slides on the canvas */
+    mode: MODES.includes(Q.get('mode')) ? Q.get('mode') : DECK ? 'options' : 'scroll',
     dev: (Q.get('dev') || '').split(',').filter(d => DEV[d]),
     /* a board opens at 100% with the options stacked (owner, 2026-10-28) */
     zoom: Q.get('zoom') || (DECK || phone ? 'fit' : DEF.zoom),
@@ -124,6 +129,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     side: !PANE && Q.get('side') !== 'off',
     panel: !PANE && Q.get('panel') !== 'off',
     tool: (PANE ? VIEW_TOOLS : TOOLS).includes(Q.get('tool')) ? Q.get('tool') : 'hand',
+    /* เลื่อนดู: frames fit the column, or 1:1 */
+    scale: Q.get('scale') === '100' ? '100' : 'fit',
     mini: !PANE && Q.get('mini') !== 'off',
   };
   const view = { x: 32, y: 32, z: 1 };
@@ -224,7 +231,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const p = new URLSearchParams(kept());
     if (OLD()) { p.set('round', R.number); }
     p.set('step', ui.step);
-    if (ui.mode !== 'options' && !modeAuto) { p.set('mode', ui.mode); }
+    if (ui.mode !== 'scroll' && !modeAuto) { p.set('mode', ui.mode); }
+    if (ui.mode === 'scroll' && ui.scale === '100') { p.set('scale', '100'); }
     if (ui.dev.length) { p.set('dev', ui.dev.join(',')); }
     if (ui.zoom !== DEF.zoom && !(phone && ui.zoom === 'fit')) { p.set('zoom', ui.zoom); }
     if (ui.arr !== DEF.arr) { p.set('arr', ui.arr); }
@@ -331,21 +339,31 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   function onFrame(type, d, f) {
     if (!frames.includes(f)) { return; }
-    if (type === 'ready') { hookFrame(f); return; }
+    if (type === 'ready') { hookFrame(f); growLive(f, +d.height); return; }
     if (type === 'cropped' && f.crop && d.rect) { recrop(f, d.rect); return; }
-    if (type === 'resized') { if (f.cell.shot.whole && f.crop) { growWhole(f, +d.height); } return; }
-    const r = () => f.ifr.getBoundingClientRect();
+    if (type === 'resized') { if (f.cell.shot.whole && f.crop) { growWhole(f, +d.height); } else { growLive(f, +d.height); } return; }
+    const r = () => f.ifr.getBoundingClientRect(), z = zOf(f), list = $('#scroll');
     if (type === 'wheel') {
       const b = r();
-      if (d.zoom) { zoomAt(b.left + d.x * view.z, b.top + d.y * view.z, Math.exp(-d.dy * 0.01)); } else { pan(-d.dx, -d.dy); }
+      /* เลื่อนดู: the page is as tall as its frame, so a wheel over it scrolls the column */
+      if (list) { if (!d.zoom) { list.scrollBy(d.dx, d.dy); } return; }
+      if (d.zoom) { zoomAt(b.left + d.x * z, b.top + d.y * z, Math.exp(-d.dy * 0.01)); } else { pan(-d.dx, -d.dy); }
       return;
     }
-    if (type === 'contextmenu') { const b = r(); openCtx(b.left + d.x * view.z, b.top + d.y * view.z, f); return; }
+    if (type === 'contextmenu') {
+      const b = r(), x = b.left + d.x * z, y = b.top + d.y * z;
+      /* เลื่อนดู has no tools: a right-click on a screen drops a pin there */
+      if (list && CAN_WRITE()) { closeCtx(); dropPin(f, { clientX: x, clientY: y }); return; }
+      openCtx(x, y, list ? null : f);
+      return;
+    }
     if (type === 'pointerdown') { closeCtx(); return; }
     if (type === 'key') {
-      if (d.code === 'Space') { spacePan(!d.up); return; }
+      if (d.code === 'Space') { if (list) { if (!d.up) { pageScroll(d.shift ? -1 : 1); } } else { spacePan(!d.up); } return; }
       if (d.code === 'KeyF') { present(); return; }
       if (d.code === 'Escape') { closeCtx(); closePop(false); return; }
+      if (d.code === 'ArrowLeft' || d.code === 'ArrowRight') { if (list) { go(ui.step + (d.code === 'ArrowRight' ? 1 : -1)); } return; }
+      if (/^Digit[1-9]$/.test(d.code)) { pickNth(+d.code.slice(5)); return; }
       toolKey(d.code);
       return;
     }
@@ -437,23 +455,34 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (ui.mode === 'sizes') { return ui.dev.length ? ui.dev : ['desktop', 'tablet', 'phone']; }
     return [ui.dev[0] || (phone ? phoneDevice(stepDevs(st)) : stepDevs(st)[0]) || 'desktop'];
   }
+  /*
+   * An option's screens at one device (owner, 2026-12-15): a computer or a tablet takes the screens that aren't phone
+   * only (data-show="responsive" reads as desktop); a phone takes its phone screens, else the responsive ones. An
+   * option that only has a phone screen shows it at 390 whatever the device, marked phone only. A crop is made for
+   * any device. Before, เทียบแบบ drew a phone screen at 1440 next to the responsive one.
+   */
+  function cellsAt(shots, dev) {
+    if (dev === 'slide' || dev === 'custom') { return shots.map(shot => ({ shot, dev })); }
+    const phoneOnly = sh => !sh.crop && !!sh.show?.length && sh.show.every(d => d === 'phone');
+    const once = list => list.filter((sh, i) => !sh.raw || list.findIndex(x => x.raw === sh.raw && phoneOnly(x) === phoneOnly(sh)) === i);
+    if (dev === 'phone') {
+      const made = shots.filter(sh => sh.crop || !sh.show?.length || sh.show.includes('phone'));
+      return once(made.length ? made : shots).map(shot => ({ shot, dev }));
+    }
+    const big = shots.filter(sh => !phoneOnly(sh));
+    return big.length ? once(big).map(shot => ({ shot, dev })) : once(shots).map(shot => ({ shot, dev: 'phone', only: true }));
+  }
   function frameSize(dev, shot) {
     if (dev === 'custom') { return { w: ui.w || 1024, h: 900 }; }
     if (dev === 'slide') { return { w: DEV.slide.w, h: DEV.slide.h }; }
     const d = DEV[dev];
     return { w: d.w, h: (dev === 'desktop' || dev === 'laptop') && shot.height ? shot.height : d.h };
   }
-  /* pane mode: only an option's screens made for that device (a crop is made for any), else its first */
-  function shotsAt(o, dev) {
-    if (!PANE) { return o.shots; }
-    const at = o.shots.filter(sh => sh.crop || !sh.show?.length || sh.show.includes(dev));
-    return at.length ? at : o.shots.slice(0, 1);
-  }
   function plan() {
     const st = step();
-    if (ui.mode === 'options') {
+    if (ui.mode === 'options' || ui.mode === 'scroll') {
       const dev = devsFor(st)[0];
-      return st.options.map(o => ({ opt: o, cells: shotsAt(o, dev).map(sh => ({ shot: sh, dev })) }));
+      return st.options.map(o => ({ opt: o, cells: cellsAt(o.shots, dev) }));
     }
     /* every option at every size, one row per screen, so B is there to compare too (owner, 2026-10-30) */
     if (ui.mode === 'sizes') {
@@ -466,9 +495,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   /* ---------- render ---------- */
   function render() {
     const st = step();
-    if (modeAuto && !DECK) { ui.mode = phone ? phoneMode(st) : 'options'; }
+    if (modeAuto) { ui.mode = DECK ? 'options' : phone ? phoneMode(st) : 'scroll'; }
     writeUrl();
     const app = $('#app');
+    app.classList.toggle('k-scrollv', scrolling());
     app.classList.toggle('noside', !ui.side);
     app.classList.toggle('nopanel', !ui.panel);
     app.classList.toggle('ro', OLD());
@@ -505,7 +535,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   function viewLabel(st) {
     if (ui.mode === 'sizes') { return { icon: svg('sizes'), text: t('mode_sizes') }; }
     const d = ui.mode === 'real' && ui.w ? null : devsFor(st)[0];
-    const text = d ? `${devName(d)}${ui.mode === 'real' ? ' 1:1' : ''}` : `1:1 ${ui.w}`;
+    const text = d ? `${ui.mode === 'scroll' ? `${t('mode_scroll')} · ` : ''}${devName(d)}${ui.mode === 'real' ? ' 1:1' : ''}` : `1:1 ${ui.w}`;
     return { icon: d ? svg(d, DEV[d].icon) : '<span class="k-one">1:1</span>', text };
   }
   function renderView(st) {
@@ -514,7 +544,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     $('#viewb').innerHTML = v.icon;
     $('#viewb').dataset.tip = `${t('view_menu')} · ${v.text}`;
   }
-  function setMode(m) { modeAuto = false; ui.mode = m; ui.dev = []; ui.opt = ''; if (ui.mode !== 'real') { ui.w = 0; } render(); }
+  function setMode(m) { modeAuto = false; ui.mode = m; ui.dev = ui.mode === 'sizes' ? [] : ui.dev.slice(0, 1); ui.opt = ''; if (ui.mode !== 'real') { ui.w = 0; } render(); }
+  /* เลื่อนดู on show: the column scrolls, nothing pans or zooms (a deck and a question in words keep their own) */
+  const scrolling = () => ui.mode === 'scroll' && !DECK && !step()?.form;
   function setDev(dv) {
     if (ui.mode === 'sizes') {
       const cur = devsFor(step());
@@ -530,6 +562,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const row = (attr, val, label, ic, on, kb = '') => `<button ${attr}="${val}" class="${on ? 'on' : ''}"><span class="ck">${on ? '✓' : ''}</span><span class="ic">${ic}</span>${esc(label)}<span class="kb">${esc(kb)}</span></button>`;
     const draw = () => {
       el.innerHTML = `<div class="lab">${esc(t('view_mode'))}</div>`
+        + row('data-vmode', 'scroll', t('mode_scroll'), svg('scroll', '<path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/>'), ui.mode === 'scroll').replace('<span class="kb">', `<span class="kb"><span class="k-new">${esc(t('mode_new'))}</span>`)
         + row('data-vmode', 'options', t('mode_options'), svg('options'), ui.mode === 'options')
         + row('data-vmode', 'sizes', t('mode_sizes'), svg('sizes'), ui.mode === 'sizes')
         + row('data-vmode', 'real', t('mode_real_short'), '<span class="k-one">1:1</span>', ui.mode === 'real')
@@ -667,7 +700,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (kind === 'compose' && /^\d+$/.test(id)) { openReply(id, false); }
   }
   function renderPanel() {
-    const st = step(), n = ui.step, key = st.key;
+    const st = step(), key = st.key;
     const keys = myKeys(key);
     const seenBy = picksFor(key).filter(p => p.seen);
     const scroll = $('#panel').scrollTop;
@@ -679,16 +712,14 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const entries = [...threads(key).map(c => ({ at: c.created_at, html: commentHtml(c, true) })),
       ...notes.map(it => ({ at: it.created_at, html: items.threadEntry(it, COMMENTS, commentHtml, composer) }))]
       .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    /* answers only: the question, its words and each option's trade-off are on the canvas, once (owner, 2026-12-15) */
     $('#panel').innerHTML = `${stylerHtml()}
-      ${st.group ? `<div class="k-kicker">${esc(st.group)}</div>` : ''}
-      <h2>${esc(st.title)}</h2>
-      ${looked.upd.has(n) ? `<div class="k-sub k-upd">${isNew(st) ? t('new_since') : t('updated_since')}</div>` : ''}
-      ${st.sub ? `<p class="k-sub">${esc(st.sub)}</p>` : ''}
+      ${st.pickable ? `<div class="k-ph">${esc(t('answers'))}</div>` : ''}
       ${st.pickable && CAN_PICK() ? `<div class="k-picktools"><button data-pickall ${keys.length === st.options.length ? 'disabled' : ''}>${t('pick_all')}</button><button data-pickclear ${keys.length ? '' : 'disabled'}>${t('clear')}</button></div>` : ''}
       ${st.pickable ? `<div class="k-ol" data-n="${st.options.length}">${st.options.map(o => `
         <label class="k-opt"><input type="checkbox" name="pick" value="${esc(o.key)}" ${keys.includes(o.key) ? 'checked' : ''} ${CAN_PICK() ? '' : 'disabled'}>
           <span class="k-optkey">${esc(o.key)}</span>
-          <span class="k-optbody"><span class="lb">${esc(o.label)}</span>${o.trade ? `<span class="tr">${esc(o.trade)}</span>` : ''}${pickers(key, o.key)}</span>
+          <span class="k-optbody"><span class="lb" title="${esc(o.label)}">${esc(o.label)}</span>${pickers(key, o.key)}</span>
           <span class="k-optmark">${CHECK}</span></label>`).join('')}</div>` : ''}
       ${!st.pickable && remarkedBy(ME.id, key) ? '' : `<label class="k-seen"><input type="checkbox" name="seen" ${mySeen(key) ? 'checked' : ''} ${CAN_PICK() ? '' : 'disabled'}><span>${st.pickable ? `${t('skip')}<br><span class="tr">${t('skip_sub')}</span>` : t('read_box')}</span>${seenBy.length && caps.multiUser ? `<span class="k-avs k-pickers">${seenBy.map(p => avatar(p.user, { cls: 'sm', tip: p.user.name })).join('')}</span>` : ''}</label>`}
       ${tweaksHtml(st)}
@@ -814,14 +845,23 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const cv = $('#canvas');
     bridge.clear();
     cv.classList.toggle('formmode', !!st.form);
+    cv.classList.toggle('scrollmode', scrolling());
     $('#rearr').hidden = true;
     if (st.form) { renderForm(st); return; }
     const groups = plan();
-    cv.innerHTML = `<div class="k-board" id="board">${questionHtml(st)}<div class="grps" id="grps">${groups.map((g, gi) => groupHtml(st, g, gi)).join('')}</div></div>
+    if (scrolling()) {
+      /* phone screens sit side by side; anything wider stacks, each under its own sticky header */
+      const row = groups.every(g => g.cells.every(c => c.dev === 'phone'));
+      cv.style.setProperty('--z', 1);
+      cv.innerHTML = `<div class="k-scroll" id="scroll"><div class="k-scol">${scrollHeadHtml(st)}<div class="k-sopts ${row ? 'row' : ''}" id="sopts">${groups.map((g, gi) => scrollGroupHtml(st, g, gi)).join('')}</div></div></div>`;
+      $('#scroll').addEventListener('scroll', () => { closeCtx(); placeThread(); }, { passive: true });
+    } else {
+      cv.innerHTML = `<div class="k-board" id="board">${questionHtml(st)}<div class="grps" id="grps">${groups.map((g, gi) => groupHtml(st, g, gi)).join('')}</div></div>
       <div class="k-hint">${t('hint')}</div>
       ${PANE ? '' : `<div class="k-tools" id="tools">${toolbar()}</div>`}
       <div class="k-mini ${ui.mini ? '' : 'off'}" id="mini"><div class="k-mini-in"></div></div>`;
-    setTool((CAN_WRITE() || ['hand', 'use'].includes(ui.tool)) && (!phone || phoneTools(CAN_WRITE(), VIEW_TOOLS).includes(ui.tool)) ? ui.tool : 'hand');
+    }
+    setTool((CAN_WRITE() || LOOK_TOOLS.includes(ui.tool)) && (!phone || phoneTools(CAN_WRITE(), VIEW_TOOLS).includes(ui.tool)) ? ui.tool : 'hand');
     frames = [];
     $$('figure.k-fr', cv).forEach(fig => {
       const g = groups[+fig.dataset.g], c = g.cells[+fig.dataset.c];
@@ -838,9 +878,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       frames.push(f);
     });
     sizeFrames();
-    applyLayout();
-    userMoved = false;
-    if (ui.zoom === 'fit') { fit(); } else { $('#board').classList.toggle('col', ui.mode !== 'real' && ui.arr !== 'row'); view.z = clamp(+ui.zoom / 100 || 1, 0.05, 4); view.x = 32; view.y = 32; applyView(); }
+    if (!scrolling()) {
+      applyLayout();
+      userMoved = false;
+      if (ui.zoom === 'fit') { fit(); } else { $('#board').classList.toggle('col', ui.mode !== 'real' && ui.arr !== 'row'); view.z = clamp(+ui.zoom / 100 || 1, 0.05, 4); view.x = 32; view.y = 32; applyView(); }
+    }
     items.render();
     paintColor();
     paintUndo();
@@ -875,9 +917,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const btn = k => `<button class="k-ib" data-tool="${k}" data-tip="${esc(t(`tool_${k}`))} (${TOOL_KEYS[k]})">${svg(k)}</button>`;
     const sep = '<span class="k-tsep"></span>';
     if (phone) { return phoneTools(CAN_WRITE(), VIEW_TOOLS).map(btn).join(''); }
-    if (!CAN_WRITE()) { return VIEW_TOOLS.map(btn).join(''); }
+    if (!CAN_WRITE()) { return LOOK_TOOLS.map(btn).join(''); }
     const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
-    return [VIEW_TOOLS, ['pin', 'edit', 'style'], DRAW_TOOLS].map(g => g.map(btn).join('')).join(sep)
+    return [LOOK_TOOLS, ['pin', 'edit', 'style'], DRAW_TOOLS].map(g => g.map(btn).join('')).join(sep)
       + `${sep}<button class="k-ib k-colorb" data-act="colors" data-tip="${esc(t('colour'))}"><span class="k-dot" id="colordot"></span></button>`
       + `${sep}<button class="k-ib" data-act="undo" data-tip="${esc(t('undo'))} (${mod}Z)" aria-label="${esc(t('undo'))}" disabled>${svg('undo')}</button><button class="k-ib" data-act="redo" data-tip="${esc(t('redo'))} (${mod}⇧Z)" aria-label="${esc(t('redo'))}" disabled>${svg('redo')}</button>`;
   }
@@ -941,8 +983,62 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       cell.dev === 'slide' ? '' : `${devName(cell.dev)} ${size.w}`, many ? cell.shot.cap || t('screen_n', { n: shot + 1 }) : '']
       .filter(Boolean).join(' · ');
   }
+  /* เลื่อนดู: the step once at the top, its words, and a chip per option that scrolls to it */
+  function scrollHeadHtml(st) {
+    const keys = myKeys(st.key);
+    const jump = st.pickable && st.options.length > 1
+      ? `<div class="k-jump">${st.options.map(o => `<button data-jumpopt="${esc(o.key)}" class="${keys.includes(o.key) ? 'on' : ''}">${esc(o.key)} · ${esc(o.label)}</button>`).join('')}</div>` : '';
+    return `<header class="k-shead">${st.group && st.group !== st.title ? `<div class="kick">${esc(st.group)}</div>` : ''}<h1>${esc(st.title)}</h1>
+      ${looked.upd.has(ui.step) ? `<div class="upd">${isNew(st) ? t('new_since') : t('updated_since')}</div>` : ''}
+      ${st.sub ? `<p class="qsub">${esc(st.sub)}</p>` : ''}${jump}${seenSlot(st)}</header>`;
+  }
+  /* an option: its header (key, label, trade-off, เลือก) stays on top while its screen scrolls past; the only place
+     the trade-off shows */
+  function scrollGroupHtml(st, g, gi) {
+    const picked = st.pickable && myKeys(st.key).includes(g.opt.key);
+    const head = st.pickable ? `<div class="k-sohead"><span class="key">${esc(g.opt.key)}</span>
+      <div class="t"><div class="lbl">${esc(g.opt.label)}</div>${g.opt.trade ? `<div class="tr">${esc(g.opt.trade)}</div>` : ''}</div>
+      <span class="k-headwho">${pickers(st.key, g.opt.key, '')}</span>${CAN_PICK() ? `<button class="pick" data-pick="${esc(g.opt.key)}">${myKeys(st.key).includes(g.opt.key) ? t('picked') : t('pick')}</button>` : ''}</div>` : '';
+    const many = new Set(g.cells.map(c => c.shot)).size > 1;
+    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}">
+        <figcaption><span class="cap">${esc(c.shot.cap)}</span><span class="dim tnum"></span></figcaption>
+        <div class="k-sbox">${vpHtml(st, g, c, many)}</div></figure>`).join('');
+    return `<section class="grp k-sopt ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}">${head}<div class="k-sshots">${cells}</div></section>`;
+  }
+  /* each frame at its device width, scaled down to the column (never up), or 1:1; a phone always 1:1 */
+  function layoutScroll() {
+    const list = $('#sopts');
+    if (!list) { return; }
+    const avail = list.clientWidth;
+    frames.forEach(f => {
+      const w = f.crop ? (f.crop.w || Math.min(f.size.w, 480)) : f.size.w, h = f.crop ? (f.crop.h || 240) : f.size.h;
+      const bezel = f.crop ? 2 : (f.cell.dev === 'phone' || f.cell.dev === 'tablet') ? 24 : 2;
+      const s = ui.scale === '100' || !(avail > 0) ? 1 : Math.min(1, avail / (w + bezel));
+      f.s = s;
+      const vp = $('.vp', f.fig), box = $('.k-sbox', f.fig);
+      vp.style.transform = s === 1 ? '' : `scale(${s})`;
+      vp.style.setProperty('--z', s);
+      box.style.width = f.fig.style.width = `${Math.round((w + bezel) * s)}px`;
+      box.style.height = `${Math.round((h + bezel) * s)}px`;
+    });
+    const z = frames.length ? Math.min(...frames.map(f => f.s || 1)) : 1;
+    $('#zpct').textContent = Math.round(z * 100) + '%';
+    $('#fitb').setAttribute('aria-pressed', ui.scale === 'fit');
+  }
+  /* a live screen in เลื่อนดู is as tall as its page, so nothing scrolls inside it; never shorter than the device */
+  function growLive(f, height) {
+    if (!$('#scroll') || f.crop || !frames.includes(f) || !(height > 0)) { return; }
+    const h = Math.min(16000, Math.max(frameSize(f.cell.dev, f.cell.shot).h, Math.ceil(height)));
+    if (Math.abs(h - f.size.h) < 2) { return; }
+    f.size.h = h;
+    sizeFrames();
+    renderPins();
+  }
+  /* พอดีจอ and 100% in เลื่อนดู */
+  function setScale(v) { ui.scale = v; writeUrl(); layoutScroll(); renderPins(); }
   /* on a phone, 1:1 picks the option on show from the canvas too, as the option heads do side by side */
   const qpick = (st, o) => { const on = myKeys(st.key).includes(o.key); return `<button class="k-qpick ${on ? 'on' : ''}" data-pick="${esc(o.key)}">${on ? t('picked') : t('pick')}</button>`; };
+  const vpHtml = (st, g, c, many) => `<div class="vp ${c.shot.crop ? 'crop' : c.dev}"><div class="scr" role="group" aria-label="${esc(frameLabel(ui.step, st, g.opt, c, many))}" data-step="${ui.step}" data-option="${esc(g.opt.key)}" data-device="${esc(c.dev)}" data-shot="${Math.max(0, g.opt.shots.indexOf(c.shot)) + 1}"><div class="k-flayer"><div class="k-flin"></div></div><div class="pinlayer"></div></div>${ui.mode === 'real' ? `<div class="handle" data-tip="${esc(t('drag_width'))}"></div>` : ''}</div>`;
   function groupHtml(st, g, gi) {
     const picked = st.pickable && myKeys(st.key).includes(g.opt.key);
     const head = st.pickable && (ui.mode === 'options' || g.head)
@@ -952,11 +1048,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       : (g.shotCap ? `<div class="grp-h"><span class="lbl">${esc(g.shotCap)}</span></div>` : '');
     /* a screen number in the label only when this option shows more than one screen */
     const many = ui.mode === 'sizes' ? g.opt.shots.length > 1 : new Set(g.cells.map(c => c.shot)).size > 1;
-    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}" data-lk="${esc(frameKey(layoutMode(), g.opt.key, c.dev, Math.max(0, g.opt.shots.indexOf(c.shot))))}">
+    const cells = g.cells.map((c, ci) => `<figure class="k-fr" data-g="${gi}" data-c="${ci}" data-lk="${esc(frameKey(ui.mode, g.opt.key, c.dev, Math.max(0, g.opt.shots.indexOf(c.shot))))}">
         <figcaption><span class="cap">${esc(ui.mode === 'sizes' ? '' : c.shot.cap)}</span><span class="dim tnum"></span></figcaption>
-        <div class="vp ${c.shot.crop ? 'crop' : c.dev}"><div class="scr" role="group" aria-label="${esc(frameLabel(ui.step, st, g.opt, c, many))}" data-step="${ui.step}" data-option="${esc(g.opt.key)}" data-device="${esc(c.dev)}" data-shot="${Math.max(0, g.opt.shots.indexOf(c.shot)) + 1}"><div class="k-flayer"><div class="k-flin"></div></div><div class="pinlayer"></div></div>${ui.mode === 'real' ? `<div class="handle" data-tip="${esc(t('drag_width'))}"></div>` : ''}</div>
+        ${vpHtml(st, g, c, many)}
       </figure>`).join('');
-    return `<section class="grp ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}" data-lk="${esc(groupKey(layoutMode(), g.opt.key, gi))}">${head}<div class="shots">${cells}<div class="k-ilayer" data-opt="${esc(g.opt.key)}"></div></div></section>`;
+    return `<section class="grp ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}" data-lk="${esc(groupKey(ui.mode, g.opt.key, gi))}">${head}<div class="shots">${cells}<div class="k-ilayer" data-opt="${esc(g.opt.key)}"></div></div></section>`;
   }
   /* a pick only changes marks; the canvas, its frames and the view stay as they are */
   function refreshPicks() {
@@ -971,6 +1067,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       const w = $('.k-headwho', g);
       if (w) { w.innerHTML = pickers(st.key, g.dataset.key, ''); }
     });
+    $$('#scroll [data-jumpopt]').forEach(b => b.classList.toggle('on', keys.includes(b.dataset.jumpopt)));
     $$('.qhead .k-qpick').forEach(b => { const on = keys.includes(b.dataset.pick); b.classList.toggle('on', on); b.textContent = on ? t('picked') : t('pick'); });
     const ol = $('#form .k-ol');
     if (ol) { ol.innerHTML = formOptions(st); }
@@ -995,11 +1092,22 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       f.scr.style.height = h + 'px';
       const bezel = f.crop ? 2 : (f.cell.dev === 'phone' || f.cell.dev === 'tablet') ? 24 : 2;
       f.fig.style.width = (w + bezel) + 'px';
-      $('.dim', f.fig).textContent = DECK ? `${DEV.slide.w}×${DEV.slide.h}` : f.crop ? t('page_width', { w: f.size.w }) : `${devName(f.cell.dev)} ${f.size.w}`;
+      $('.dim', f.fig).textContent = DECK ? `${DEV.slide.w}×${DEV.slide.h}` : f.crop ? t('page_width', { w: f.size.w }) : `${devName(f.cell.dev)} ${f.size.w}${f.cell.only ? ` · ${t('phone_only')}` : ''}`;
     });
+    layoutScroll();
+  }
+  /* fits what is on show again: เลื่อนดู's column, or the canvas */
+  const reflow = () => ($('#scroll') ? layoutScroll() : ui.zoom === 'fit' ? fit() : applyView());
+  function pageScroll(dir) { const l = $('#scroll'); l?.scrollBy({ top: dir * l.clientHeight * 0.85, behavior: 'smooth' }); }
+  /* 1–9 picks that option, as a click on its เลือก */
+  function pickNth(n) {
+    const st = step(), o = st?.options[n - 1];
+    if (!o || !st.pickable || !CAN_PICK() || OLD() || show) { return; }
+    togglePick(o.key);
   }
   let repaintTimer;
   function applyView() {
+    if ($('#scroll')) { layoutScroll(); return; }
     const form = $('#form');
     if (form) {
       view.z = clamp(view.z, FORM_Z.min, FORM_Z.max);
@@ -1032,10 +1140,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
   /* ---------- จัดเรียง: frames dragged into place (layout.js) ---------- */
   /* a phone pans with one finger, so nothing there drags frames */
-  const canArrange = () => !phone && ui.mode !== 'real' && !!$('#grps');
+  const canArrange = () => !phone && ui.tool === 'arrange' && ui.mode !== 'real' && !!$('#grps');
   const stepLayout = () => LAYOUT[step().key] || {};
-  /* pane mode's เทียบแบบ holds other frames than the full board's, so its moves are kept apart */
-  const layoutMode = () => (PANE && ui.mode === 'options' ? 'pane' : ui.mode);
   function applyLayout() {
     const lay = stepLayout();
     $$('#grps [data-lk]').forEach(el => {
@@ -1043,7 +1149,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       el.style.translate = s ? `${s.x}px ${s.y}px` : '';
       el.classList.toggle('moved', !!s);
     });
-    $('#rearr').hidden = !canArrange() || !movedIn(lay, layoutMode());
+    /* จัดเรียงใหม่ shows whenever something was moved, whatever the tool, so a move by accident can be undone */
+    $('#rearr').hidden = phone || ui.mode === 'real' || !movedIn(lay, ui.mode);
   }
   /* the box around the board and every frame dragged out of it, in board pixels */
   function boardExtent() {
@@ -1090,6 +1197,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     window.addEventListener('pointerup', up);
   }
   function fit() {
+    if ($('#scroll')) { layoutScroll(); return; }
     if ($('#form')) { fitForm(); return; }
     const cv = $('#canvas'), board = $('#board');
     if (!board) { return; }
@@ -1139,9 +1247,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const peers = f => frames.filter(p => p !== f && !p.crop && hashOf(p) === hashOf(f));
 
   /* ---------- pins and boxes: comments with a place on a frame ---------- */
+  const zOf = f => f.s || view.z;
   function framePoint(f, ev) {
-    const r = f.scr.getBoundingClientRect();
-    return { x: (ev.clientX - r.left) / view.z, y: (ev.clientY - r.top) / view.z };
+    const r = f.scr.getBoundingClientRect(), z = zOf(f);
+    return { x: (ev.clientX - r.left) / z, y: (ev.clientY - r.top) / z };
   }
   const docPoint = (f, x, y) => (f.crop ? { x: x + f.crop.x, y: y + f.crop.y } : { x, y });
   const pinMatches = (c, f) => c.pin && c.step === step().key && (c.pin.option || '') === (f.opt.key || '') && c.pin.device === f.cell.dev && c.pin.src === frameSrc(f);
@@ -1155,6 +1264,35 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
         ? `<span class="boxmark" data-pin="${c.id}" style="left:${+c.pin.x}px;top:${+c.pin.y - sy}px;width:${+c.pin.box.w}px;height:${+c.pin.box.h}px" title="${esc(c.user.name)}"><b>${pinNo(c)}</b>${pinX(c)}</span>`
         : `<span class="pinmark" data-pin="${c.id}" style="left:${+c.pin.x}px;top:${+c.pin.y - sy}px" title="${esc(c.user.name)}">${pinNo(c)}${pinX(c)}</span>`).join('');
     });
+    const want = pendingPin && $(`#canvas [data-pin="${pendingPin}"]`);
+    if (want) { pendingPin = null; revealPin(want); }
+  }
+  /* a comment clicked in the panel shows its pin: scrolled to (เลื่อนดู) or centred (canvas), its thread open beside
+     it. A pin on a size or option not on show brings that one up first */
+  let pendingPin = null;
+  function goPin(id) {
+    const c = COMMENTS.find(x => x.id === id);
+    if (!c?.pin || c.step !== step().key) { return; }
+    const mark = $(`#canvas [data-pin="${id}"]`);
+    if (mark) { revealPin(mark); return; }
+    const shown = frames.some(f => (f.opt.key || '') === (c.pin.option || '') && f.cell.dev === c.pin.device);
+    const dev = c.pin.device;
+    if (shown || !DEV[dev] || dev === 'slide') { return; }
+    pendingPin = id;
+    if (!ui.dev.includes(dev)) { ui.dev = ui.mode === 'sizes' ? [...ui.dev, dev] : [dev]; }
+    if (ui.mode === 'real') { ui.opt = c.pin.option || ''; }
+    render();
+  }
+  function revealPin(mark) {
+    const id = +mark.dataset.pin;
+    if ($('#scroll')) {
+      mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } else {
+      centerOn(mark);
+    }
+    mark.classList.add('hl');
+    setTimeout(() => mark.classList.remove('hl'), 1400);
+    openThread(id, mark);
   }
   /* a pin's thread opens next to it on the canvas (owner's pick C), and stays in the panel too (A) */
   let threadPop = null;
@@ -1176,7 +1314,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     popKeep.save(threadPop.el, 'pop');
     threadPop.el.innerHTML = `<div class="k-thread">${commentHtml(c, true, true)}</div>${CAN_WRITE() ? composer(c.id, t('reply_ph')) : ''}`;
     popKeep.restore(threadPop.el, 'pop', what => { if (what.startsWith('edit:')) { openEdit(+what.slice(5), false, threadPop.el); } }).forEach(grow);
-    const r = (threadPop.anchor.isConnected ? threadPop.anchor : $(`[data-pin="${c.id}"]`) || threadPop.anchor).getBoundingClientRect();
+    placeThread();
+  }
+  function placeThread() {
+    if (!threadPop) { return; }
+    const r = (threadPop.anchor.isConnected ? threadPop.anchor : $(`[data-pin="${threadPop.id}"]`) || threadPop.anchor).getBoundingClientRect();
     const el = threadPop.el;
     el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.right + 10)) + 'px';
     el.style.top = Math.max(60, Math.min(innerHeight - el.offsetHeight - 8, r.top - 8)) + 'px';
@@ -1562,13 +1704,13 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       '<hr>',
     ].join('') : '';
     /* pane mode has no tool bar, minimap or copy, so the menu doesn't offer them either */
-    const tools = (PANE ? [] : TOOLS.filter(k => CAN_WRITE() || VIEW_TOOLS.includes(k)))
+    const tools = (PANE || $('#scroll') ? [] : TOOLS.filter(k => CAN_WRITE() || LOOK_TOOLS.includes(k)))
       .map(k => item(`tool:${k}`, t(`tool_${k}`), TOOL_KEYS[k], { check: ui.tool === k, ic: icon(k) })).join('');
     const el = document.createElement('div');
     el.className = 'k-ctx';
     el.innerHTML = here + (tools ? tools + '<hr>' : '')
       + item('fit', t('fit').replace(/ \(.*\)/, ''), '⇧1', { ic: icon('fit') }) + item('z100', t('view_100'), '⇧0', { ic: '<span class="k-one">100</span>' })
-      + (PANE ? '' : item('mini', t('mini').replace(/ \(.*\)/, ''), 'M', { check: ui.mini, ic: icon('mini') }))
+      + (PANE || $('#scroll') ? '' : item('mini', t('mini').replace(/ \(.*\)/, ''), 'M', { check: ui.mini, ic: icon('mini') }))
       + '<hr>' + (PANE ? '' : item('copy', t('copy'))) + (ext.menu ? ext.menu(host, item) : '')
       + `<div class="foot">${esc(t('browser_menu'))}</div>`;
     document.body.appendChild(el);
@@ -1585,8 +1727,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       if (a === 'edit') { startEdit(f, ev); }
       if (a === 'zoomto') { zoomTo($('.vp', f.fig)); }
       if (a === 'pick') { togglePick(key); }
-      if (a === 'fit') { ui.zoom = 'fit'; writeUrl(); fit(); }
-      if (a === 'z100') { zoomCenter(1 / view.z); }
+      if (a === 'fit') { if ($('#scroll')) { setScale('fit'); } else { ui.zoom = 'fit'; writeUrl(); fit(); } }
+      if (a === 'z100') { if ($('#scroll')) { setScale('100'); } else { zoomCenter(1 / view.z); } }
       if (a === 'mini') { toggleMini(); }
       if (a === 'copy') { openCopy(); }
       if (a.startsWith('ext:')) { ext.act?.(a.slice(4), host); }
@@ -1994,6 +2136,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (moved) { presence?.moved(); }
   }
   function toolKey(code) {
+    if ($('#scroll')) { return false; }
     const tool = (PANE ? VIEW_TOOLS : TOOLS).find(k => `Key${TOOL_KEYS[k]}` === code);
     if (tool) { setTool(tool); writeUrl(); return true; }
     if (code === 'KeyM') { toggleMini(); return true; }
@@ -2001,7 +2144,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
   function spacePan(on) { $('#canvas').classList.toggle('spacepan', on); }
   function setTool(tool) {
-    if (!CAN_WRITE() && !VIEW_TOOLS.includes(tool)) { tool = 'hand'; }
+    if (!CAN_WRITE() && !LOOK_TOOLS.includes(tool)) { tool = 'hand'; }
     ui.tool = tool;
     const cv = $('#canvas');
     TOOLS.forEach(k => cv.classList.toggle(`tool-${k}`, k === tool));
@@ -2010,7 +2153,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     renderStyler();
     $$('#tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
     if (tool !== 'pin') { closePop(false); }
-    if (!VIEW_TOOLS.includes(tool)) { items?.deselect(); }
+    if (!LOOK_TOOLS.includes(tool)) { items?.deselect(); }
     paintColor();
   }
   function toggleMini() {
@@ -2072,6 +2215,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   /* ---------- events ---------- */
   document.addEventListener('click', e => {
+    /* a comment with a pin, clicked in the panel, shows its pin */
+    const cm = e.target.closest?.('#panel .k-cm[data-cid]');
+    if (cm && !e.target.closest('button, a, form, textarea, input, label')) {
+      const c = COMMENTS.find(x => x.id === +cm.dataset.cid);
+      if (c?.pin && !c.edit && !c.style) { goPin(c.id); return; }
+    }
     const t0 = e.target.closest('button, a, .pinlayer, .pinmark, .boxmark, [data-goitem]');
     if (!t0) { return; }
     if (t0.dataset.pinx) { removeComment(+t0.dataset.pinx); return; }
@@ -2090,6 +2239,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (d.step) { e.preventDefault(); setDrawer(null); go(+d.step); return; }
     if (d.tool) { setTool(d.tool); writeUrl(); return; }
     if (d.pick) { togglePick(d.pick); return; }
+    if (d.jumpopt !== undefined) { $$('#sopts .k-sopt').find(x => x.dataset.key === d.jumpopt)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     if (d.seentoggle !== undefined) { setPicks([], !mySeen(step().key)); return; }
     if (d.showopt) { ui.opt = d.showopt; render(); return; }
     if (d.twset !== undefined) { saveTweak(d.twset, d.v); return; }
@@ -2113,16 +2263,16 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (act === 'sync') { ui.sync = !ui.sync; $('#sync').setAttribute('aria-pressed', ui.sync); writeUrl(); }
     if (act === 'mini') { toggleMini(); }
     if (act === 'arr') { ui.arr = $('#board')?.classList.contains('col') ? 'row' : 'col'; writeUrl(); if (ui.zoom === 'fit') { fit(); } else { $('#board')?.classList.toggle('col', ui.arr === 'col'); applyView(); } }
-    if (act === 'fit') { ui.zoom = 'fit'; writeUrl(); fit(); }
-    if (act === 'rearr') { putLayout(step().key, withoutMode(stepLayout(), layoutMode())); if (ui.zoom === 'fit') { userMoved = false; fit(); } }
-    if (act === 'z100') { zoomCenter(1 / view.z); }
-    if (act === 'zin') { zoomCenter(1.25); }
-    if (act === 'zout') { zoomCenter(0.8); }
+    if (act === 'fit') { if ($('#scroll')) { setScale('fit'); } else { ui.zoom = 'fit'; writeUrl(); fit(); } }
+    if (act === 'rearr') { putLayout(step().key, withoutMode(stepLayout(), ui.mode)); if (ui.zoom === 'fit') { userMoved = false; fit(); } }
+    if (act === 'z100') { if ($('#scroll')) { setScale(ui.scale === '100' ? 'fit' : '100'); } else { zoomCenter(1 / view.z); } }
+    if (act === 'zin' && !$('#scroll')) { zoomCenter(1.25); }
+    if (act === 'zout' && !$('#scroll')) { zoomCenter(0.8); }
     if (act === 'scrim') { setDrawer(null); }
     if ((act === 'side' || act === 'panel') && phone) { setDrawer(drawer === act ? null : act); return; }
     if (act === 'copy' && drawer) { setDrawer(null); }
-    if (act === 'side') { ui.side = !ui.side; $('#app').classList.toggle('noside', !ui.side); writeUrl(); requestAnimationFrame(() => (ui.zoom === 'fit' ? fit() : applyView())); }
-    if (act === 'panel') { ui.panel = !ui.panel; $('#app').classList.toggle('nopanel', !ui.panel); writeUrl(); requestAnimationFrame(() => (ui.zoom === 'fit' ? fit() : applyView())); }
+    if (act === 'side') { ui.side = !ui.side; $('#app').classList.toggle('noside', !ui.side); writeUrl(); requestAnimationFrame(reflow); }
+    if (act === 'panel') { ui.panel = !ui.panel; $('#app').classList.toggle('nopanel', !ui.panel); writeUrl(); requestAnimationFrame(reflow); }
     if (act === 'copy') { openCopy(); }
     if (act === 'colors') { openColors(t0); }
     if (act === 'undo') { items.undo(); }
@@ -2155,7 +2305,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const tk = e.target.closest?.('[data-ptab]') && !e.metaKey && !e.ctrlKey && !e.altKey && tabKey(e.key, panelTab);
     if (tk) { e.preventDefault(); setTab(tk, true); return; }
     if (items.keyDown(e)) { return; }
-    if (e.code === 'Space') { e.preventDefault(); spacePan(true); return; }
+    if (e.code === 'Space') { e.preventDefault(); if ($('#scroll')) { pageScroll(e.shiftKey ? -1 : 1); } else { spacePan(true); } return; }
+    if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) { pickNth(+e.code.slice(5)); return; }
     if (e.code === 'KeyF' && !e.metaKey && !e.ctrlKey && !e.altKey) { present(); return; }
     if (!e.metaKey && !e.ctrlKey && !e.altKey && toolKey(e.code)) { return; }
     /* จัดวาง: the arrows nudge the selected element by the grid, Esc lets it go */
@@ -2168,8 +2319,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (ui.tool === 'style' && styling && e.key === 'Escape') { unselectStyle(); renderStyler(); return; }
     if (e.key === 'ArrowRight') { go(ui.step + 1); }
     if (e.key === 'ArrowLeft') { go(ui.step - 1); }
-    if (e.shiftKey && e.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); }
-    if (e.shiftKey && e.code === 'Digit0') { zoomCenter(1 / view.z); }
+    if (e.shiftKey && e.code === 'Digit1') { if ($('#scroll')) { setScale('fit'); } else { ui.zoom = 'fit'; writeUrl(); fit(); } }
+    if (e.shiftKey && e.code === 'Digit0') { if ($('#scroll')) { setScale('100'); } else { zoomCenter(1 / view.z); } }
     if (e.key === 'Escape') { closeCtx(); closePop(false); closeThread(); $$('.k-modal').pop()?.remove(); setDrawer(null); }
   });
   document.addEventListener('keyup', e => { if (e.code === 'Space') { spacePan(false); } });
@@ -2197,7 +2348,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     closeCtx();
     if (items.contextMenu(e)) { return; }
     e.preventDefault();
-    openCtx(e.clientX, e.clientY, frames.find(f => f.fig.contains(e.target)));
+    openCtx(e.clientX, e.clientY, $('#scroll') ? null : frames.find(f => f.fig.contains(e.target)));
   });
   /* a press on แชร์ while its menu is open is left to the button, which closes it: the button toggles */
   document.addEventListener('pointerdown', e => { if (ctx && !e.target.closest('.k-ctx') && !(ctx.classList.contains('k-smenu') && e.target.closest('#shareb'))) { closeCtx(); } }, true);
@@ -2206,6 +2357,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     closeCtx();
     if (!e.target.closest('#canvas')) { return; }
     if (e.target.closest('#form') && !e.ctrlKey && !e.metaKey) { return; }
+    /* เลื่อนดู scrolls as a page does; a pinch there doesn't zoom the whole workbench */
+    if (e.target.closest('#scroll')) { if (e.ctrlKey || e.metaKey) { e.preventDefault(); } return; }
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) { zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01)); } else { pan(-e.deltaX, -e.deltaY); }
   }, { passive: false });
@@ -2221,7 +2374,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       w = clamp(Math.round(rsz.dataset.rsz === 'side' ? ev.clientX : innerWidth - ev.clientX), x.min, x.max);
       app.style.setProperty(x.prop, w + 'px');
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => (ui.zoom === 'fit' ? fit() : applyView()));
+      raf = requestAnimationFrame(reflow);
     };
     const up = () => {
       removeEventListener('pointermove', move);
@@ -2236,7 +2389,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   document.addEventListener('pointerdown', e => {
     if (pop && !e.target.closest('.k-pop') && !e.target.closest('.pinlayer')) { closePop(true); }
     if (threadPop && !e.target.closest('.k-tpop, .pinmark, .boxmark')) { closeThread(); }
-    if (e.target.closest('#form')) { return; }
+    if (e.target.closest('#form, #scroll')) { return; }
     if (items.pointerDown(e)) { return; }
     const cv = $('#canvas');
     const styleLayer = ui.tool === 'style' && e.button === 0 && !cv.classList.contains('spacepan') ? e.target.closest('.pinlayer') : null;
@@ -2292,7 +2445,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const fingers = new Map();
   let pinch = null;
   document.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch' || !e.target.closest?.('#canvas') || e.target.closest('#form')) { return; }
+    if (e.pointerType !== 'touch' || !e.target.closest?.('#canvas') || e.target.closest('#form, #scroll')) { return; }
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (fingers.size === 2) { pinch = pinchOf(...fingers.values()); closeCtx(); }
   }, true);
@@ -2321,8 +2474,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const f = layer ? frames.find(x => x.fig.contains(layer)) : null;
     if (f || hovered) { styleHover(f, e); }
   });
-  addEventListener('resize', () => (ui.zoom === 'fit' ? fit() : applyView()));
+  addEventListener('resize', () => reflow());
   document.addEventListener('dblclick', e => {
+    if (e.target.closest?.('#scroll')) { return; }
     if (items.dblclick(e)) { return; }
     const vp = e.target.closest('#canvas .vp');
     if (vp && !e.target.closest('.pinlayer, .handle')) { zoomTo(vp); }

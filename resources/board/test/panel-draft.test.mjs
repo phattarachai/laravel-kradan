@@ -69,9 +69,9 @@ test('my own pick coming back from the store is not a change: the refresh leaves
     { step: 'b', user: OTHER, options: ['B'], seen: false, updated_at: '2026-10-28T09:01:00.000Z' },
   ] } });
   await b.pick('B');
-  const h2 = b.$('#panel h2');
+  const hr = b.$('#panel .k-hr');
   await b.refresh();
-  assert.equal(b.$('#panel h2'), h2, 'no re-render');
+  assert.equal(b.$('#panel .k-hr'), hr, 'no re-render');
   assert.equal(answersKey({ picks: [{ step: 'b', user: { id: 2 } }, { step: 'a', user: { id: 1 }, x: null }] }), answersKey({ picks: [{ step: 'a', user: { id: 1 } }, { step: 'b', user: { id: 2 } }] }));
 });
 
@@ -91,10 +91,10 @@ test('a draft stays with its step: the next step starts empty, coming back bring
   b.type(b.composer(), 'หน้าแรกยาวไป');
   b.composer().blur();
   await b.key('ArrowRight');
-  assert.equal(b.$('#panel h2').textContent, 'ตะกร้า');
+  assert.equal(b.$('#canvas h1').textContent, 'ตะกร้า');
   assert.equal(b.composer().value, '');
   await b.key('ArrowLeft');
-  assert.equal(b.$('#panel h2').textContent, 'หน้าแรก');
+  assert.equal(b.$('#canvas h1').textContent, 'หน้าแรก');
   assert.equal(b.composer().value, 'หน้าแรกยาวไป');
 });
 
@@ -186,9 +186,9 @@ test('held stale while typing, then a click on empty panel space: the panel catc
   b.type(b.composer(), 'ร่างสาม');
   b.srv.theyPick('a', ['B']);
   await b.refresh();
-  const h2 = b.$('#panel h2');
+  const hr = b.$('#panel .k-hr');
   await b.press(b.$('#panel .k-hr'));
-  assert.notEqual(b.$('#panel h2'), h2, 'rendered with the new answers');
+  assert.notEqual(b.$('#panel .k-hr'), hr, 'rendered with the new answers');
   assert.equal(b.composer().value, 'ร่างสาม');
 });
 
@@ -197,10 +197,10 @@ test('held stale, then a press whose release never reaches the page (a frame, ou
   b.type(b.composer(), 'ร่างสี่');
   b.srv.theyPick('a', ['B']);
   await b.refresh();
-  const h2 = b.$('#panel h2');
+  const hr = b.$('#panel .k-hr');
   await b.press(b.$('#panel .k-hr'), { up: false });
   await new Promise(r => setTimeout(r, 1100));
-  assert.notEqual(b.$('#panel h2'), h2);
+  assert.notEqual(b.$('#panel .k-hr'), hr);
   assert.equal(b.composer().value, 'ร่างสี่');
 });
 

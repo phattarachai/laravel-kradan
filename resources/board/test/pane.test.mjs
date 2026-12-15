@@ -32,7 +32,7 @@ test('host=pane: the canvas alone, as side, panel and mini off, with no tool bar
   const app = b.$('#app');
   assert.ok(app.classList.contains('k-pane'));
   assert.ok(app.classList.contains('noside') && app.classList.contains('nopanel'));
-  assert.ok(b.$('#mini').classList.contains('off'));
+  assert.ok(b.$('#scroll'), 'เลื่อนดู, the default');
   assert.equal(b.$('#tools'), null, 'no drawing tool bar');
   assert.equal(b.$('.k-bar [data-act="copy"]'), null, 'no copy button');
   assert.ok(b.$('#pos') && b.$('#viewb') && b.$('#fullb'));
@@ -41,7 +41,7 @@ test('host=pane: the canvas alone, as side, panel and mini off, with no tool bar
   await new Promise(r => setTimeout(r, 200));
   const q = lastUrl(b);
   assert.equal(q.get('host'), 'pane', 'kept in the URL, so a reload stays in pane mode');
-  assert.deepEqual(['side', 'panel', 'mini', 'zoom', 'arr'].map(k => q.get(k)), [null, null, null, null, null], 'pane mode stands for them');
+  assert.deepEqual(['side', 'panel', 'mini', 'zoom', 'arr', 'mode'].map(k => q.get(k)), [null, null, null, null, null, null], 'pane mode stands for them');
 
   await click(b, b.$('#fullb'));
   const full = new URL(globalThis.location.href);
@@ -49,21 +49,26 @@ test('host=pane: the canvas alone, as side, panel and mini off, with no tool bar
   assert.equal(full.searchParams.get('step'), '1');
 });
 
-test('without host=pane nothing changes: every screen of an option, the tool bar and copy', async () => {
-  const b = await mount('step=1');
+test('without host=pane the full board keeps its tool bar and copy in เทียบแบบ', async () => {
+  const b = await mount('step=1&mode=options');
   assert.ok(!b.$('#app').classList.contains('k-pane'));
   assert.ok(b.$('#tools') && b.$('.k-bar [data-act="copy"]'));
   assert.equal(b.$('#fullb'), null);
-  assert.equal(b.$$('figure.k-fr').length, 5);
+  assert.equal(b.$$('figure.k-fr').length, 2, 'one screen per option at desktop, as in pane mode');
 });
 
-test('pane mode shows one device per option, side by side: desktop, or phone when a step has only phone screens', async () => {
-  const b = await mount('step=1&host=pane');
+test('each option shows its screens for the device on show: desktop, or a phone-only screen at 390 marked so', async () => {
+  const b = await mount('step=1&host=pane&mode=options');
   assert.deepEqual(b.$$('.scr').map(s => `${s.dataset.option}:${s.dataset.device}:${s.dataset.shot}`), ['A:desktop:1', 'B:desktop:1']);
   assert.ok(!b.$('#board').classList.contains('col'), 'in a row');
 
   const phone = await mount('step=2&host=pane');
   assert.deepEqual(phone.$$('.scr').map(s => `${s.dataset.option}:${s.dataset.device}`), ['A:phone', 'B:phone']);
+  assert.equal(phone.$('figure.k-fr .dim').textContent, 'มือถือ 390', 'a step of phone screens opens on phone');
+  /* at desktop, an option that only has a phone screen shows it at 390, not stretched to 1440 */
+  const wide = await mount('step=2&host=pane&dev=desktop');
+  assert.deepEqual(wide.$$('.scr').map(s => `${s.dataset.option}:${s.dataset.device}`), ['A:phone', 'B:phone']);
+  assert.equal(wide.$('figure.k-fr .dim').textContent, 'มือถือ 390 · แบบนี้มีแต่จอมือถือ');
 
   /* picking phone in the view menu shows each option's phone screens */
   const both = await mount('step=1&host=pane&dev=phone');
@@ -89,7 +94,7 @@ test('every frame names its step, option and device for a pointer that can\'t se
 
 test('pane mode puts ข้ามข้อนี้ or อ่านแล้ว under the question, since the panel is hidden', async () => {
   const b = await mount('step=3&host=pane');
-  const btn = () => b.$('.qhead [data-seentoggle]');
+  const btn = () => b.$('#canvas [data-seentoggle]');
   assert.equal(btn().textContent, 'อ่านแล้ว');
   await click(b, btn());
   assert.deepEqual(b.srv.db.picks.map(p => [p.step, p.seen]), [['read', true]]);
@@ -98,8 +103,8 @@ test('pane mode puts ข้ามข้อนี้ or อ่านแล้ว 
   assert.deepEqual(b.srv.db.picks.map(p => [p.step, p.seen]), [['read', false]]);
 
   const pick = await mount('step=1&host=pane');
-  assert.equal(pick.$('.qhead [data-seentoggle]').textContent, 'ข้ามข้อนี้');
-  assert.equal((await mount('step=1')).$('.qhead [data-seentoggle]'), null, 'the full board keeps it in the panel');
+  assert.equal(pick.$('#canvas [data-seentoggle]').textContent, 'ข้ามข้อนี้');
+  assert.equal((await mount('step=1')).$('#canvas [data-seentoggle]'), null, 'the full board keeps it in the panel');
 });
 
 test('a pin\'s × deletes it without opening it, mine only', async () => {
