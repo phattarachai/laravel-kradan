@@ -172,7 +172,7 @@ figure.k-fr figcaption { display: flex; gap: calc(8px / var(--lz, 1)); font-size
 figure.k-fr figcaption .cap { color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
 figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none; }
 /* จัดเรียง: an option's header or a frame's caption drags it; a moved one sits over the rest while it moves */
-#grps .grp-h, #grps figure.k-fr > figcaption { cursor: grab; }
+.tool-arrange #grps .grp-h, .tool-arrange #grps figure.k-fr > figcaption { cursor: grab; }
 #grps .grp.lifting, #grps figure.k-fr.lifting { position: relative; z-index: 6; }
 #grps figure.k-fr.lifting .vp { box-shadow: 0 12px 32px rgb(0 0 0 / .18); }
 .k-rearr[hidden] { display: none; }
@@ -736,3 +736,48 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
 
 /* ---------- ?host=pane: the canvas alone, in the Claude desktop app's browser pane ---------- */
 .k-pane .k-bar [data-act="side"], .k-pane .k-bar [data-act="panel"], .k-pane #minib, .k-pane #sync, .k-pane #presentb, .k-pane .k-rsz { display: none !important; }
+
+/* ---------- เลื่อนดู: the options stacked in a column that scrolls as a page does (0.13.0) ---------- */
+.k-new { font-size: 10px; line-height: 1.5; color: #fff; background: var(--k-accent); border-radius: 99px; padding: 0 6px; font-weight: 600; }
+.k-scrollv .k-bar [data-act="zin"], .k-scrollv .k-bar [data-act="zout"], .k-scrollv #arr, .k-scrollv #sync, .k-scrollv #minib, .k-scrollv #rearr { display: none !important; }
+.k-canvas.scrollmode { background-image: none; }
+.k-canvas.scrollmode, .k-canvas.scrollmode .vp { cursor: auto; }
+.k-canvas.scrollmode iframe { pointer-events: auto !important; }
+.k-canvas.scrollmode .pinlayer { pointer-events: none !important; }
+.k-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
+.k-scol { padding: 28px 36px 96px; min-width: 0; }
+.k-shead .kick { font-size: 12px; font-weight: 600; color: var(--mute); }
+.k-shead h1 { margin: 2px 0 0; font-size: 22px; line-height: 1.35; font-weight: 600; }
+.k-shead .upd { margin-top: 6px; font-size: 13px; color: var(--upd); font-weight: 500; }
+.k-shead .qsub { margin: 6px 0 0; font-size: 15px; line-height: 1.6; color: var(--mute); max-width: 860px; }
+.k-shead .k-qseenw { margin-top: 10px; }
+.k-shead .k-qseen { font-size: 13px; }
+.k-jump { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.k-jump button { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 3px 11px; font: inherit; font-size: 13px; color: var(--mute); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-jump button:hover { color: var(--ink); border-color: #cfd3d9; }
+.k-jump button.on { border-color: var(--k-accent); color: var(--k-accent); }
+.k-sopts { display: flex; flex-direction: column; gap: 44px; margin-top: 24px; }
+.k-sopts.row { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 36px; }
+.k-sopt { min-width: 0; }
+.k-sopts.row .k-sopt { width: 414px; flex: none; }
+/* an option's head stays on top while its screen scrolls past; side by side (phone) it sits still above it */
+.k-sohead { position: sticky; top: 0; z-index: 8; display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; background: color-mix(in srgb, var(--canvas) 92%, transparent); backdrop-filter: blur(6px); }
+.k-sopts.row .k-sohead { position: static; background: none; backdrop-filter: none; }
+.k-sohead .key { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--ink); color: #fff; font-weight: 600; font-size: 13px; flex: none; }
+.k-sopt.picked .k-sohead .key { background: var(--k-accent); }
+.k-sohead .t { flex: 1; min-width: 0; }
+.k-sohead .lbl { font-weight: 600; font-size: 16px; line-height: 1.45; }
+.k-sohead .tr { color: var(--mute); line-height: 1.55; margin-top: 1px; font-size: 14px; }
+.k-sohead .k-headwho { color: var(--mute); font-size: 12px; align-self: center; }
+.k-sohead .k-headwho .k-av { width: 1.7em; height: 1.7em; font-size: .7em; border-width: .12em; margin-left: -.4em; }
+.k-sohead .pick { flex: none; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.k-sohead .pick:hover { border-color: var(--k-accent); color: var(--k-accent); }
+.k-sopt.picked .k-sohead .pick { background: var(--k-accent); border-color: var(--k-accent); color: #fff; }
+.k-sshots { display: flex; flex-direction: column; gap: 22px; }
+.k-sopt figure.k-fr { gap: 6px; max-width: 100%; }
+.k-sopt figure.k-fr figcaption { font-size: 12px; gap: 8px; }
+.k-sbox { position: relative; overflow: hidden; }
+.k-sbox > .vp { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* the panel holds only the answers now: its head names them */
+.k-panel .k-ph { font-size: 12px; font-weight: 600; color: var(--mute); margin: 0 0 -6px; }
+.k-panel .k-cm:has(> .k-at[data-pinref]) { cursor: pointer; }
