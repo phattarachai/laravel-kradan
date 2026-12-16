@@ -264,7 +264,7 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
     /* the workbench opens fitted, side by side when that stays readable (its own default, as before) */
     view: { zoom: 'fit', arr: 'auto' },
     /* the keys the old workbench kept: the sidebar widths and whether หน้าอื่น was open */
-    localKeys: { side: 'wb:sw', panel: 'wb:pw', boardsFold: 'wb:pgopen', panelTab: 'wb:ptab' },
+    localKeys: { side: 'wb:sw', panel: 'wb:pw', boardsFold: 'wb:pgopen', panelTab: 'wb:ptab', scale: 'wb:scale' },
     bar: h => `<button class="k-btn k-primary wb-send" data-act="wb-send" id="sendb" disabled data-tip="${esc(w('send_off'))}" data-tip-end>${esc(w('send'))}</button>`,
     menu: (h, item) => item('ext:send', w('send_menu'), '', { disabled: !inbox.port || h.old() }),
     act(name, h) {
