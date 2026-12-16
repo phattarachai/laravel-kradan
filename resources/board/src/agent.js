@@ -36,7 +36,7 @@
  *     wheel {x, y, dx, dy, zoom}   a wheel the page can't use: the board pans or zooms instead
  *     contextmenu {x, y}           right-click (Shift + right-click keeps the browser's menu)
  *     pointerdown {}               a press inside the page closes the board's menus
- *     key {code, key, up}          Space, the tool keys, 1–9 and ←/→, outside the page's own inputs
+ *     key {code, key, shift, up}   Space, the tool keys, 1–9, the zoom keys (- = 0) and ←/→, outside the page's own inputs
  *     hash {hash}                  the page's hash changed
  *     resized {width, height}      the page grew or shrank after load (mermaid, images, fonts)
  *
@@ -524,7 +524,9 @@ export function createAgent({ win, doc, parentOrigin }) {
   }
   const inField = t => !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
   const TOOL_KEYS = ['Space', 'KeyH', 'KeyV', 'KeyG', 'KeyE', 'KeyC', 'KeyL', 'KeyN', 'KeyT', 'KeyP', 'KeyA', 'KeyR', 'KeyO', 'KeyM', 'KeyF', 'Escape',
-    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
+    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9',
+    /* zoom: - and = (or +) step it, Shift 0 is 100% */
+    'Digit0', 'Minus', 'Equal', 'NumpadSubtract', 'NumpadAdd'];
   /* told to the board but left to the page too: in เลื่อนดู they change step, on the canvas they scroll the page */
   const NAV_KEYS = ['ArrowLeft', 'ArrowRight'];
 

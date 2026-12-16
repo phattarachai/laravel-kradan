@@ -739,7 +739,7 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
 
 /* ---------- เลื่อนดู: the options stacked in a column that scrolls as a page does (0.13.0) ---------- */
 .k-new { font-size: 10px; line-height: 1.5; color: #fff; background: var(--k-accent); border-radius: 99px; padding: 0 6px; font-weight: 600; }
-.k-scrollv .k-bar [data-act="zin"], .k-scrollv .k-bar [data-act="zout"], .k-scrollv #arr, .k-scrollv #sync, .k-scrollv #minib, .k-scrollv #rearr { display: none !important; }
+.k-scrollv #arr, .k-scrollv #sync, .k-scrollv #minib, .k-scrollv #rearr { display: none !important; }
 .k-canvas.scrollmode { background-image: none; }
 .k-canvas.scrollmode, .k-canvas.scrollmode .vp { cursor: auto; }
 .k-canvas.scrollmode iframe { pointer-events: auto !important; }
@@ -778,6 +778,12 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
 .k-sopt figure.k-fr figcaption { font-size: 12px; gap: 8px; }
 .k-sbox { position: relative; overflow: hidden; }
 .k-sbox > .vp { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* zoom (0.14.0): only the screens scale. A screen wider than the column scrolls it sideways, and the step's header and
+   each option's stay at the column's width on the left (--colw and --cpad come from layoutScroll) */
+.k-shead, .k-sohead { position: sticky; left: var(--cpad, 36px); max-width: var(--colw, none); box-sizing: border-box; }
+.k-sopts.row .k-sohead { position: static; max-width: none; }
+.k-zmenu { min-width: 190px; }
+.k-zmenu .ck { width: 16px; }
 /* the panel holds only the answers now: its head names them */
 .k-panel .k-ph { font-size: 12px; font-weight: 600; color: var(--mute); margin: 0 0 -6px; }
 .k-panel .k-cm:has(> .k-at[data-pinref]) { cursor: pointer; }

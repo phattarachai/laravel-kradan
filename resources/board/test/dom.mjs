@@ -96,9 +96,11 @@ export function server(seed = {}) {
 
 export const settle = () => new Promise(r => setTimeout(r, 30));
 
-/* the board mounted over server(seed) at `url`; `$`/`$$` query its document */
-export async function mountAt({ seed = {}, ext, url } = {}) {
+/* the board mounted over server(seed) at `url`, `local` in localStorage; `$`/`$$` query its document */
+export async function mountAt({ seed = {}, ext, url, local = {} } = {}) {
   const window = browser(url);
+  /* what this viewer's localStorage already holds, as after an earlier visit */
+  Object.entries(local).forEach(([k, v]) => localStorage.setItem(k, v));
   const { mountBoard } = await import('../src/board/board.js');
   const srv = server(seed);
   mountBoard({ page: 'board', user: ME, board: await srv.store.board(), presence: { mode: 'off' }, routes: {} }, document.getElementById('kradan'), { store: srv.store, ext });

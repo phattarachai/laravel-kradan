@@ -16,6 +16,7 @@ import { PANEL_TABS, tabOf, tabKey, panelCounts } from './panel-tabs.js';
 import { createKeep, answersKey } from './keep.js';
 import { createPresenter, printDeck } from '../present.js';
 import { fitScale, showKey, slideOfOption, slideOfStep, slidesOf } from './show.js';
+import { ZOOM_STEPS, anchorScroll, frameScale, parseScale, stepZoom, toPage, wheelZoom, zoomLabel } from './zoom.js';
 import { groupKey, frameKey, snapShift, movedIn, withoutMode, withShift, extentOf } from './layout.js';
 import { openShares, shareItems } from './shares.js';
 import { STYLE_PROPS, styleMark, styleValue, styleWords } from './styles.js';
@@ -99,6 +100,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const PANE = Q.get('host') === 'pane';
   /* the view a board opens at; the workbench keeps its own (fit, side by side when it fits) */
   const DEF = { zoom: '100', arr: 'col', ...(ext.view || {}), ...(PANE ? { zoom: 'fit', arr: 'row' } : {}) };
+  /* เลื่อนดู's zoom stays per viewer, so a reload or the next page opens at it (owner, 2026-12-16) */
+  const SCALE_KEY = ext.localKeys?.scale || 'kradan:scroll-scale';
   const ME = boot.user || {};
   let B = boot.board;
   const LATEST = () => B.rounds.at(-1)?.number;
@@ -129,8 +132,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     side: !PANE && Q.get('side') !== 'off',
     panel: !PANE && Q.get('panel') !== 'off',
     tool: (PANE ? VIEW_TOOLS : TOOLS).includes(Q.get('tool')) ? Q.get('tool') : 'hand',
-    /* เลื่อนดู: frames fit the column, or 1:1 */
-    scale: Q.get('scale') === '100' ? '100' : 'fit',
+    /* เลื่อนดู: 'fit' (the column's width, up to 2×) or a percent, from the URL, else this viewer's last (zoom.js) */
+    scale: (Q.has('scale') ? parseScale(Q.get('scale')) : parseScale(getLocal(SCALE_KEY))) || 'fit',
     mini: !PANE && Q.get('mini') !== 'off',
   };
   const view = { x: 32, y: 32, z: 1 };
@@ -232,7 +235,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (OLD()) { p.set('round', R.number); }
     p.set('step', ui.step);
     if (ui.mode !== 'scroll' && !modeAuto) { p.set('mode', ui.mode); }
-    if (ui.mode === 'scroll' && ui.scale === '100') { p.set('scale', '100'); }
+    if (ui.mode === 'scroll' && ui.scale !== 'fit') { p.set('scale', ui.scale); }
     if (ui.dev.length) { p.set('dev', ui.dev.join(',')); }
     if (ui.zoom !== DEF.zoom && !(phone && ui.zoom === 'fit')) { p.set('zoom', ui.zoom); }
     if (ui.arr !== DEF.arr) { p.set('arr', ui.arr); }
@@ -346,7 +349,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (type === 'wheel') {
       const b = r();
       /* เลื่อนดู: the page is as tall as its frame, so a wheel over it scrolls the column */
-      if (list) { if (!d.zoom) { list.scrollBy(d.dx, d.dy); } return; }
+      if (list) { if (d.zoom) { setScale(String(wheelZoom(scrollPct(), d.dy))); } else { list.scrollBy(d.dx, d.dy); } return; }
       if (d.zoom) { zoomAt(b.left + d.x * z, b.top + d.y * z, Math.exp(-d.dy * 0.01)); } else { pan(-d.dx, -d.dy); }
       return;
     }
@@ -363,7 +366,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       if (d.code === 'KeyF') { present(); return; }
       if (d.code === 'Escape') { closeCtx(); closePop(false); return; }
       if (d.code === 'ArrowLeft' || d.code === 'ArrowRight') { if (list) { go(ui.step + (d.code === 'ArrowRight' ? 1 : -1)); } return; }
-      if (/^Digit[1-9]$/.test(d.code)) { pickNth(+d.code.slice(5)); return; }
+      if (list && zoomKey(d.code, d.shift)) { return; }
+      if (d.shift && d.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); return; }
+      if (d.shift && d.code === 'Digit0') { zoomCenter(1 / view.z); return; }
+      if (/^Digit[1-9]$/.test(d.code) && !d.shift) { pickNth(+d.code.slice(5)); return; }
       toolKey(d.code);
       return;
     }
@@ -499,6 +505,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     writeUrl();
     const app = $('#app');
     app.classList.toggle('k-scrollv', scrolling());
+    /* in เลื่อนดู the % opens the zoom menu, and the fit button fits the width */
+    $('#zpct').dataset.tip = t(scrolling() ? 'zoom_menu' : 'zoom_100');
+    $('#zpct').setAttribute('aria-haspopup', scrolling() ? 'menu' : 'false');
+    $('#fitb').dataset.tip = t(scrolling() ? 'fit_col' : 'fit');
+    $('#fitb').setAttribute('aria-label', t(scrolling() ? 'fit_col' : 'fit'));
     app.classList.toggle('noside', !ui.side);
     app.classList.toggle('nopanel', !ui.panel);
     app.classList.toggle('ro', OLD());
@@ -1005,24 +1016,35 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
         <div class="k-sbox">${vpHtml(st, g, c, many)}</div></figure>`).join('');
     return `<section class="grp k-sopt ${picked ? 'picked' : ''}" data-key="${esc(g.opt.key)}">${head}<div class="k-sshots">${cells}</div></section>`;
   }
-  /* each frame at its device width, scaled down to the column (never up), or 1:1; a phone always 1:1 */
+  /* each frame at its device width, scaled to the column's width (up to 2×, zoom.js) or to the zoom. Phones side by
+     side, a phone-only screen and a crop only ever shrink to fit. A screen wider than the column scrolls it sideways;
+     the step's header and each option's stay at reading width, on the left (board.css) */
+  const bezelOf = f => (f.crop ? 2 : (f.cell.dev === 'phone' || f.cell.dev === 'tablet') ? 24 : 2);
+  const scrollPad = scol => parseFloat(getComputedStyle(scol).paddingLeft) || 36;
   function layoutScroll() {
-    const list = $('#sopts');
-    if (!list) { return; }
-    const avail = list.clientWidth;
+    const list = $('#sopts'), scol = $('.k-scol'), box0 = $('#scroll');
+    if (!list || !scol || !box0) { return; }
+    const pad = scrollPad(scol), avail = box0.clientWidth - pad * 2, row = list.classList.contains('row');
+    let widest = 0;
     frames.forEach(f => {
       const w = f.crop ? (f.crop.w || Math.min(f.size.w, 480)) : f.size.w, h = f.crop ? (f.crop.h || 240) : f.size.h;
-      const bezel = f.crop ? 2 : (f.cell.dev === 'phone' || f.cell.dev === 'tablet') ? 24 : 2;
-      const s = ui.scale === '100' || !(avail > 0) ? 1 : Math.min(1, avail / (w + bezel));
+      const bezel = bezelOf(f);
+      f.grow = !row && !f.crop && f.cell.dev !== 'phone';
+      const s = frameScale({ scale: ui.scale, avail, w: w + bezel, grow: f.grow });
       f.s = s;
-      const vp = $('.vp', f.fig), box = $('.k-sbox', f.fig);
+      const vp = $('.vp', f.fig), box = $('.k-sbox', f.fig), fw = Math.round((w + bezel) * s);
       vp.style.transform = s === 1 ? '' : `scale(${s})`;
       vp.style.setProperty('--z', s);
-      box.style.width = f.fig.style.width = `${Math.round((w + bezel) * s)}px`;
+      box.style.width = f.fig.style.width = `${fw}px`;
       box.style.height = `${Math.round((h + bezel) * s)}px`;
+      widest = Math.max(widest, fw);
+      if (row) { f.fig.closest('.k-sopt').style.width = `${Math.max(fw, 0)}px`; }
     });
-    const z = frames.length ? Math.min(...frames.map(f => f.s || 1)) : 1;
-    $('#zpct').textContent = Math.round(z * 100) + '%';
+    /* wider than the column: the column grows to it and scrolls sideways */
+    scol.style.width = avail > 0 && widest > avail ? `${widest + pad * 2}px` : '';
+    box0.style.setProperty('--colw', avail > 0 ? `${avail}px` : '100%');
+    box0.style.setProperty('--cpad', `${pad}px`);
+    $('#zpct').textContent = zoomLabel(ui.scale, scrollPct(), t('fit_short'));
     $('#fitb').setAttribute('aria-pressed', ui.scale === 'fit');
   }
   /* a live screen in เลื่อนดู is as tall as its page, so nothing scrolls inside it; never shorter than the device */
@@ -1034,8 +1056,65 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     sizeFrames();
     renderPins();
   }
-  /* พอดีจอ and 100% in เลื่อนดู */
-  function setScale(v) { ui.scale = v; writeUrl(); layoutScroll(); renderPins(); }
+  /* a zoom in เลื่อนดู: 'fit' or a percent. What was at the top of the view stays there: the screen being read keeps
+     the same point of its page at the top (zoom.js anchorScroll). It goes in the URL and this viewer's localStorage */
+  function setScale(v) {
+    const next = v === 'fit' ? 'fit' : parseScale(v) || 'fit';
+    const list = $('#scroll');
+    const at = list && readingAt(list);
+    ui.scale = next;
+    setLocal(SCALE_KEY, next);
+    writeUrl();
+    layoutScroll();
+    if (at) { list.scrollTop = anchorScroll({ top: at.top, box: at.box, box2: boxTop(list, at.f), s1: at.s, s2: at.f.s || 1 }); }
+    renderPins();
+    placeThread();
+  }
+  /* the screen whose option is under the top of the column: its top and scale as they are now */
+  const boxTop = (list, f) => { const b = $('.k-sbox', f.fig).getBoundingClientRect(); return b.top - list.getBoundingClientRect().top + list.scrollTop; };
+  function readingAt(list) {
+    const top = list.scrollTop;
+    const shown = frames.filter(f => f.fig.isConnected);
+    if (!shown.length) { return null; }
+    const tops = shown.map(f => ({ f, box: boxTop(list, f), h: $('.k-sbox', f.fig).getBoundingClientRect().height }));
+    const f = tops.find(x => x.box + x.h > top) || tops.at(-1);
+    return { top, box: f.box, f: f.f, s: f.f.s || 1 };
+  }
+  /* the current zoom, in percent: the main screens' (a phone-only one beside them stays at 1 when fitted) */
+  function scrollPct() {
+    const main = frames.filter(f => f.grow);
+    const list = main.length ? main : frames;
+    return (list.length ? Math.max(...list.map(f => f.s || 1)) : 1) * 100;
+  }
+  const zoomStep = dir => setScale(String(stepZoom(scrollPct(), dir)));
+  /* เลื่อนดู's zoom keys, from the board or a frame: - and = (or +) step, Shift 1 fits the width, Shift 0 is 100% */
+  function zoomKey(code, shift) {
+    if (shift && code === 'Digit1') { setScale('fit'); return true; }
+    if (shift && code === 'Digit0') { setScale('100'); return true; }
+    if (code === 'Minus' || code === 'NumpadSubtract') { zoomStep(-1); return true; }
+    if (code === 'Equal' || code === 'NumpadAdd') { zoomStep(1); return true; }
+    return false;
+  }
+  /* the % button's menu: พอดีความกว้าง and the steps */
+  function openZoomMenu(anchor) {
+    closeCtx();
+    const el = document.createElement('div');
+    el.className = 'k-ctx k-zmenu';
+    const cur = ui.scale;
+    const row = (v, label, kb = '') => `<button data-zoom="${v}" class="${cur === v ? 'on' : ''}"><span class="ck">${cur === v ? '✓' : ''}</span>${esc(label)}<span class="kb">${esc(kb)}</span></button>`;
+    el.innerHTML = row('fit', t('fit_w'), '⇧1') + '<hr>' + ZOOM_STEPS.map(p => row(String(p), `${p}%`, p === 100 ? '⇧0' : '')).join('');
+    document.body.appendChild(el);
+    const b = anchor.getBoundingClientRect();
+    el.style.left = Math.max(8, Math.min(b.left, innerWidth - el.offsetWidth - 8)) + 'px';
+    el.style.top = b.bottom + 6 + 'px';
+    ctx = el;
+    el.addEventListener('click', e => {
+      const x = e.target.closest('button[data-zoom]');
+      if (!x) { return; }
+      closeCtx();
+      setScale(x.dataset.zoom);
+    });
+  }
   /* on a phone, 1:1 picks the option on show from the canvas too, as the option heads do side by side */
   const qpick = (st, o) => { const on = myKeys(st.key).includes(o.key); return `<button class="k-qpick ${on ? 'on' : ''}" data-pick="${esc(o.key)}">${on ? t('picked') : t('pick')}</button>`; };
   const vpHtml = (st, g, c, many) => `<div class="vp ${c.shot.crop ? 'crop' : c.dev}"><div class="scr" role="group" aria-label="${esc(frameLabel(ui.step, st, g.opt, c, many))}" data-step="${ui.step}" data-option="${esc(g.opt.key)}" data-device="${esc(c.dev)}" data-shot="${Math.max(0, g.opt.shots.indexOf(c.shot)) + 1}"><div class="k-flayer"><div class="k-flin"></div></div><div class="pinlayer"></div></div>${ui.mode === 'real' ? `<div class="handle" data-tip="${esc(t('drag_width'))}"></div>` : ''}</div>`;
@@ -1249,8 +1328,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   /* ---------- pins and boxes: comments with a place on a frame ---------- */
   const zOf = f => f.s || view.z;
   function framePoint(f, ev) {
-    const r = f.scr.getBoundingClientRect(), z = zOf(f);
-    return { x: (ev.clientX - r.left) / z, y: (ev.clientY - r.top) / z };
+    return toPage(ev.clientX, ev.clientY, f.scr.getBoundingClientRect(), zOf(f));
   }
   const docPoint = (f, x, y) => (f.crop ? { x: x + f.crop.x, y: y + f.crop.y } : { x, y });
   const pinMatches = (c, f) => c.pin && c.step === step().key && (c.pin.option || '') === (f.opt.key || '') && c.pin.device === f.cell.dev && c.pin.src === frameSrc(f);
@@ -2265,9 +2343,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (act === 'arr') { ui.arr = $('#board')?.classList.contains('col') ? 'row' : 'col'; writeUrl(); if (ui.zoom === 'fit') { fit(); } else { $('#board')?.classList.toggle('col', ui.arr === 'col'); applyView(); } }
     if (act === 'fit') { if ($('#scroll')) { setScale('fit'); } else { ui.zoom = 'fit'; writeUrl(); fit(); } }
     if (act === 'rearr') { putLayout(step().key, withoutMode(stepLayout(), ui.mode)); if (ui.zoom === 'fit') { userMoved = false; fit(); } }
-    if (act === 'z100') { if ($('#scroll')) { setScale(ui.scale === '100' ? 'fit' : '100'); } else { zoomCenter(1 / view.z); } }
-    if (act === 'zin' && !$('#scroll')) { zoomCenter(1.25); }
-    if (act === 'zout' && !$('#scroll')) { zoomCenter(0.8); }
+    if (act === 'z100') { if ($('#scroll')) { if (ctx?.classList.contains('k-zmenu')) { closeCtx(); } else { openZoomMenu(t0); } } else { zoomCenter(1 / view.z); } }
+    if (act === 'zin') { if ($('#scroll')) { zoomStep(1); } else { zoomCenter(1.25); } }
+    if (act === 'zout') { if ($('#scroll')) { zoomStep(-1); } else { zoomCenter(0.8); } }
     if (act === 'scrim') { setDrawer(null); }
     if ((act === 'side' || act === 'panel') && phone) { setDrawer(drawer === act ? null : act); return; }
     if (act === 'copy' && drawer) { setDrawer(null); }
@@ -2319,8 +2397,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (ui.tool === 'style' && styling && e.key === 'Escape') { unselectStyle(); renderStyler(); return; }
     if (e.key === 'ArrowRight') { go(ui.step + 1); }
     if (e.key === 'ArrowLeft') { go(ui.step - 1); }
-    if (e.shiftKey && e.code === 'Digit1') { if ($('#scroll')) { setScale('fit'); } else { ui.zoom = 'fit'; writeUrl(); fit(); } }
-    if (e.shiftKey && e.code === 'Digit0') { if ($('#scroll')) { setScale('100'); } else { zoomCenter(1 / view.z); } }
+    if ($('#scroll') && !e.metaKey && !e.ctrlKey && !e.altKey && zoomKey(e.code, e.shiftKey)) { e.preventDefault(); return; }
+    if (e.shiftKey && e.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); }
+    if (e.shiftKey && e.code === 'Digit0') { zoomCenter(1 / view.z); }
     if (e.key === 'Escape') { closeCtx(); closePop(false); closeThread(); $$('.k-modal').pop()?.remove(); setDrawer(null); }
   });
   document.addEventListener('keyup', e => { if (e.code === 'Space') { spacePan(false); } });
@@ -2351,14 +2430,14 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     openCtx(e.clientX, e.clientY, $('#scroll') ? null : frames.find(f => f.fig.contains(e.target)));
   });
   /* a press on แชร์ while its menu is open is left to the button, which closes it: the button toggles */
-  document.addEventListener('pointerdown', e => { if (ctx && !e.target.closest('.k-ctx') && !(ctx.classList.contains('k-smenu') && e.target.closest('#shareb'))) { closeCtx(); } }, true);
+  document.addEventListener('pointerdown', e => { if (ctx && !e.target.closest('.k-ctx') && !(ctx.classList.contains('k-smenu') && e.target.closest('#shareb')) && !(ctx.classList.contains('k-zmenu') && e.target.closest('#zpct'))) { closeCtx(); } }, true);
   addEventListener('blur', () => closeCtx());
   document.addEventListener('wheel', e => {
     closeCtx();
     if (!e.target.closest('#canvas')) { return; }
     if (e.target.closest('#form') && !e.ctrlKey && !e.metaKey) { return; }
     /* เลื่อนดู scrolls as a page does; a pinch there doesn't zoom the whole workbench */
-    if (e.target.closest('#scroll')) { if (e.ctrlKey || e.metaKey) { e.preventDefault(); } return; }
+    if (e.target.closest('#scroll')) { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setScale(String(wheelZoom(scrollPct(), e.deltaY))); } return; }
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) { zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01)); } else { pan(-e.deltaX, -e.deltaY); }
   }, { passive: false });

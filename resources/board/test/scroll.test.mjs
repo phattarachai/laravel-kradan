@@ -99,11 +99,11 @@ test('1–9 pick that option, as its เลือก does; ←/→ still change 
   assert.equal(b.$('.k-shead h1').textContent, 'ข้อสอง');
 });
 
-test('พอดีจอ and 100% go in the URL only when 100%', async () => {
+test('fitted, nothing goes in the URL; 100% (Shift 0) does, and opens at 1:1', async () => {
   const b = await mount('step=1');
-  await click(b, b.$('#zpct'));
+  await key(b, 'Digit0', { shiftKey: true });
   assert.equal((await urlAfter(b)).get('scale'), '100');
-  await click(b, b.$('#zpct'));
+  await key(b, 'Digit1', { shiftKey: true });
   assert.equal((await urlAfter(b)).get('scale'), null);
   const at = await mount('step=1&scale=100');
   assert.deepEqual(at.$$('.k-sbox > .vp').map(v => v.style.transform || ''), ['', '', ''], 'nothing scaled at 100%');
