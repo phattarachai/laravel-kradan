@@ -42,7 +42,7 @@ export function browser(url = 'http://localhost/kradan/b/demo') {
   const every = globalThis.realSetInterval ??= setInterval;
   Object.assign(globalThis, {
     setInterval: (f, ms) => { const h = every(f, ms); h.unref?.(); return h; },
-    window, document, innerWidth: 1400, innerHeight: 900,
+    window, document, Event: window.Event, innerWidth: 1400, innerHeight: 900,
     getComputedStyle: () => ({}), requestAnimationFrame: f => setTimeout(f, 0), cancelAnimationFrame: () => {},
     matchMedia: () => ({ matches: false, addEventListener() {} }), ResizeObserver: class { observe() {} disconnect() {} },
     localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, String(v)), removeItem: k => ls.delete(k) },
@@ -61,7 +61,7 @@ export const ROUND = { number: 1, prints: {}, steps: [{ key: 'a', title: 'หน
 
 /* the server: rows in id order, a pick updated in place, its own shape on every answer */
 export function server(seed = {}) {
-  const { multiUser, ...rows } = seed;
+  const { multiUser, caps, attach, ...rows } = seed;
   const db = { picks: [], comments: [], ...structuredClone(rows) };
   let id = 100;
   const at = () => new Date(Date.UTC(2026, 9, 28, 10, 0, id)).toISOString();
@@ -71,7 +71,8 @@ export function server(seed = {}) {
     /* someone else's write, straight into the store */
     theyPick(step, options) { id++; const i = db.picks.findIndex(p => p.step === step && p.user.id === OTHER.id); const p = pickOf(step, OTHER, { options }); if (i < 0) { db.picks.push(p); } else { db.picks[i] = p; } },
     store: {
-      caps: { multiUser: !!seed.multiUser, presence: false, decide: false },
+      caps: { multiUser: !!seed.multiUser, presence: false, decide: false, ...caps },
+      ...(attach ? { attach } : {}),
       frames: { load: () => setTimeout(() => window.dispatchEvent(Object.assign(new window.Event('message'), { source: undefined, origin: 'null', data: { kradan: 1, type: 'ready', steps: null } })), 0) },
       board: async () => ({ slug: 'demo', title: 'Demo', status: 'open', current: 1, rounds: [ROUND], viewers: [], items: [], ...structuredClone(db) }),
       boards: async () => [],
@@ -84,7 +85,7 @@ export function server(seed = {}) {
         return { picks: structuredClone(db.picks.filter(x => x.step === step)) };
       },
       comment: async (slug, round, body) => {
-        const c = { id: ++id, step: body.step, parent_id: body.parent_id ?? null, item_id: null, user: { ...ME }, mine: true, body: body.body, pin: body.pin ?? null, edit: null, created_at: at(), updated_at: at(), replies: [] };
+        const c = { id: ++id, step: body.step, parent_id: body.parent_id ?? null, item_id: null, user: { ...ME }, mine: true, body: body.body, ...(body.files ? { files: body.files } : {}), pin: body.pin ?? null, edit: null, created_at: at(), updated_at: at(), replies: [] };
         db.comments.push(c);
         return structuredClone(c);
       },
