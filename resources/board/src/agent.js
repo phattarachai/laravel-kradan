@@ -551,6 +551,12 @@ export function createAgent({ win, doc, parentOrigin }) {
       if (!nav) { e.preventDefault(); }
       emit('key', { code: e.code, key: e.key, shift: e.shiftKey, up: false });
     });
+    /* a paste while the focus is in this screen goes to the board, which puts it on a comment; a field keeps its own */
+    win.addEventListener('paste', e => {
+      const files = [...(e.clipboardData?.files || [])], text = e.clipboardData?.getData('text/plain') || '';
+      if (e.defaultPrevented || inField(e.target) || (!files.length && !text.trim())) { return; }
+      emit('paste', { files, text });
+    });
     win.addEventListener('keyup', e => { if (e.code === 'Space') { emit('key', { code: e.code, key: e.key, up: true }); } });
     let ticking = false;
     win.addEventListener('scroll', () => {

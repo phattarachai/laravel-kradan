@@ -349,6 +349,21 @@ figure.k-fr figcaption .dim { margin-left: auto; color: var(--faint); flex: none
 .k-compose:focus-within { border-color: #b8bdc5; }
 .k-compose textarea { flex: 1; max-height: 50vh; overflow: auto; border: 0; outline: 0; resize: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 2px 0; min-height: 24px; background: transparent; }
 .k-compose .k-btn { padding: 2px 10px; }
+/* pictures and files on a comment (files.js): in the box while writing, under the words once added */
+.k-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.k-files:empty { display: none; }
+.k-compose { flex-wrap: wrap; }
+.k-compose > .k-files { flex: 0 0 100%; padding: 2px 0; }
+.k-cm > .k-files { grid-column: 2; margin-top: 4px; }
+.k-file { position: relative; display: inline-flex; align-items: center; max-width: 100%; min-height: 28px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
+.k-file.img { padding: 0; }
+.k-file img { display: block; height: 64px; max-width: 160px; object-fit: cover; border-radius: 7px; }
+.k-cm .k-file img { height: 88px; max-width: 220px; }
+a.k-file:hover { border-color: #b8bdc5; }
+.k-file.pending { opacity: .55; }
+.k-file button { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: #fff; font-size: 13px; line-height: 20px; }
+.filedrag iframe { pointer-events: none !important; }
+.filedrag .k-canvas { outline: 2px dashed var(--k-accent); outline-offset: -6px; }
 
 /* ---------- popover, menus, dialogs ---------- */
 .k-pop { position: fixed; z-index: 60; width: 280px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.15); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -744,6 +759,10 @@ svg.k-item .hd { fill: #fff; stroke: #1c7ed6; stroke-width: 1.5; pointer-events:
 .k-canvas.scrollmode, .k-canvas.scrollmode .vp { cursor: auto; }
 .k-canvas.scrollmode iframe { pointer-events: auto !important; }
 .k-canvas.scrollmode .pinlayer { pointer-events: none !important; }
+/* a host with a pin button in เลื่อนดู (ext.scrollPin): with it on, a plain click pins; the wheel still scrolls */
+.k-canvas.scrollpin.tool-pin iframe { pointer-events: none !important; }
+.k-canvas.scrollpin.tool-pin .pinlayer { pointer-events: auto !important; }
+.k-stools .k-lbl { width: auto; padding: 0 12px 0 9px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .k-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
 .k-scol { padding: 28px 36px 96px; min-width: 0; }
 .k-shead .kick { font-size: 12px; font-weight: 600; color: var(--mute); }

@@ -36,8 +36,8 @@ const w = (k, vars = {}) => ((LOCALE.code === 'en' ? en : th)[k] ?? th[k] ?? k).
 
 /* the board's own strings that read differently here (a page, not a board) */
 export const STRINGS = {
-  th: { boards_more: 'หน้าอื่น {n}', boards: 'หน้ารีวิว', steps_here: 'ข้อในหน้านี้', rounds: 'รอบของหน้านี้', copy: 'Review & copy', fresh: 'มีอัปเดต โหลดใหม่' },
-  en: { boards_more: '{n} other pages', boards: 'Review pages', steps_here: 'Steps on this page', rounds: 'Rounds of this page', copy: 'Review & copy' },
+  th: { boards_more: 'หน้าอื่น {n}', boards: 'หน้ารีวิว', steps_here: 'ข้อในหน้านี้', rounds: 'รอบของหน้านี้', copy: 'Review & copy', fresh: 'มีอัปเดต โหลดใหม่', send: 'เพิ่ม', comment_ph: 'เขียนความเห็น หรือวางรูป', pin_ph: 'โน้ตตรงนี้ หรือวางรูป', reply_ph: 'เขียนต่อ หรือวางรูป' },
+  en: { boards_more: '{n} other pages', boards: 'Review pages', steps_here: 'Steps on this page', rounds: 'Rounds of this page', copy: 'Review & copy', send: 'Add', comment_ph: 'Write a comment, or paste a picture', pin_ph: 'A note here, or paste a picture', reply_ph: 'Add more, or paste a picture' },
 };
 
 const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -124,6 +124,8 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
   }
   async function send(checked = false) {
     if (host.old()) { return; }
+    /* a comment still in its box goes with the review */
+    await host.flush();
     if (!checked && host.missing().length) { openCheck(); return; }
     clearTimeout(draftTimer);
     if (await postReview(true)) {
@@ -261,6 +263,9 @@ export function createExt({ store, stamp = {}, fetch: fetchFn = globalThis.fetch
     /* for tests: where ส่ง goes, and one look for the inbox */
     inbox, findInbox,
     keepParams: ['page'],
+    /* few tools (owner, 2026-12-27): 511 reviews held no จัดวาง and no drawing, 5 with ปรับ, 10 with แก้คำ, and 138 with
+       pins. แก้คำ stays in the right-click menu; เลื่อนดู gets a pin button */
+    tools: ['hand', 'use', 'arrange', 'pin'], tweaks: false, scrollPin: true,
     /* the workbench opens fitted, side by side when that stays readable (its own default, as before) */
     view: { zoom: 'fit', arr: 'auto' },
     /* the keys the old workbench kept: the sidebar widths and whether หน้าอื่น was open */

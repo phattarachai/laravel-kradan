@@ -365,3 +365,21 @@ test('window.workbench: review() is the text คัดลอกให้ Claude 
   assert.equal(slug, '2610-90-wb-demo');
   assert.deepEqual([review.sent, review.missing, review.text], [false, [2, 3], text]);
 });
+
+test('a reply under a pin and files on comments reach the payload, the review and review.json', async () => {
+  const { store } = env();
+  const b = await store.board(store.slug);
+  const step = b.rounds[2].steps[0].key;
+  const f = name => ({ name, type: 'image/png', size: 3, url: `/design/2610-90-wb-demo/attachments/${name}`, path: `attachments/${name}` });
+  const pin = await store.comment(store.slug, 3, { step, body: 'เล็กไป', files: [f('a.png')], pin: { option: 'A', device: 'desktop', src: 'crop', x: 5, y: 6, text: 'ส่ง', box: null } });
+  const reply = await store.comment(store.slug, 3, { step, body: 'อีกนิด', parent_id: pin.id });
+  assert.equal(reply?.body, 'อีกนิด', 'the reply comes back to the board');
+  await store.comment(store.slug, 3, { step, body: '', files: [f('b.png')] });
+  const md = await store.exportMd(store.slug);
+  assert.match(md, /📍1 A[^\n]*: เล็กไป\n\s+🖼 a\.png \(attachments\/a\.png\)\n\s+↳ อีกนิด/);
+  assert.match(md, /🖼 b\.png \(attachments\/b\.png\)/);
+  const again = (await store.board(store.slug)).comments;
+  assert.deepEqual(again.find(c => c.pin).replies.map(r => r.body), ['อีกนิด']);
+  const edited = await store.editComment(pin.id, 'ใหญ่ไป', [f('c.png')]);
+  assert.deepEqual([edited.body, edited.files.map(x => x.name)], ['ใหญ่ไป', ['a.png', 'c.png']]);
+});

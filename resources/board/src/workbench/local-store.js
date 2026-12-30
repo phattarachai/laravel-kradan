@@ -10,7 +10,7 @@ import { reviewLocal } from '../board/export.js';
 import { cleanLayout } from '../board/layout.js';
 import { ME, upgrade, emptyState, syncNotes, createMapper, toPayload, setPick, addComment, editComment, deleteComment, answered, reviewJson, fromReviewJson } from './state.js';
 
-export const LOCAL_CAPS = { multiUser: false, presence: false, decide: false, send: true, pages: true, uploads: true };
+export const LOCAL_CAPS = { multiUser: false, presence: false, decide: false, send: true, pages: true, uploads: true, commentFiles: true };
 const HARNESS = /<!-- dp:harness:start -->[\s\S]*?<!-- dp:harness:end -->/;
 const DATA_URL_MAX = 1536 * 1024;
 
@@ -330,7 +330,9 @@ export function LocalStore({ page, pagesUrl = 'pages.php', storage = globalThis.
     pick: async (slug, round, step, body) => { guard(round); return writeLatest((s, map) => setPick(s, map, step, body, me)); },
     comment: async (slug, round, body) => { guard(round); return writeLatest((s, map) => addComment(s, map, body, me, now())); },
     layout: async (slug, round, step, frames) => putLayout(roundOf(+round), step, frames),
-    editComment: (id, text) => writeLatest((s, map) => editComment(s, map, id, text, me)),
+    editComment: (id, text, files) => writeLatest((s, map) => editComment(s, map, id, text, me, files)),
+    /* a picture or a file for a comment: uploaded now, kept by the comment it is sent with */
+    attach: async file => { const f = await upload(file); return { name: f.name, type: file.type, size: file.size, url: f.url, path: f.path }; },
     deleteComment: id => writeLatest(s => deleteComment(s, id)),
     heartbeat,
     decide: async () => { throw Object.assign(new Error('not offered'), { status: 405 }); },

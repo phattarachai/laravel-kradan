@@ -6,6 +6,7 @@
  *     texts?, text, id, no, note}], edits: [{step: n, key, dev, crop, src, id, from, to}], seen: {n: true}, overall,
  *     tweaks: {n: {'*': {key: value}, <option>: {key: value}}},
  *     styles: [{step: n, key, dev, crop, src, id, at, sel, text, props?, move?}] }
+ *   a comment or a pin may carry files: [{name, type, size, url, path}] (path: attachments/<name>, next to the page)
  *
  * Version 2 adds `comments` (every free comment, so a step can hold more than one) and keeps `notes` as their
  * joined text. Steps are numbered from 1, as before; the board's step keys map to them through the round's steps.
@@ -42,7 +43,7 @@ export function upgrade(raw) {
 /* notes stay the joined comments of a step, for review.json and the old workbench */
 export function syncNotes(s) {
   const notes = {};
-  s.comments.filter(c => !c.parent && !c.item).forEach(c => { notes[c.step] = notes[c.step] ? `${notes[c.step]}\n\n${c.body}` : c.body; });
+  s.comments.filter(c => !c.parent && !c.item && c.body).forEach(c => { notes[c.step] = notes[c.step] ? `${notes[c.step]}\n\n${c.body}` : c.body; });
   s.notes = notes;
   return s;
 }
@@ -71,6 +72,10 @@ export function createMapper(steps, abs) {
   return { keyOf, nOf, rawOf, absOf, pinOf, stepOf };
 }
 
+/* the files a comment carries, in the shape kept */
+const cleanFiles = list => (Array.isArray(list) ? list : []).filter(f => f?.url).map(f => ({ name: String(f.name || 'file'), type: f.type || '', size: +f.size || 0, url: f.url, path: f.path || '' }));
+const withFiles = x => (x.files?.length ? { files: x.files } : {});
+
 /* the board's picks and comments for one round's state */
 export function toPayload(s, map, me = ME) {
   const picks = [];
@@ -79,12 +84,13 @@ export function toPayload(s, map, me = ME) {
     if (key && (options.length || seen || tweaks)) { picks.push({ step: key, user: me, options, seen, ...(tweaks ? { tweaks } : {}), updated_at: '' }); }
   });
   const base = { user: me, mine: true, replies: [], item_id: null, parent_id: null };
+  const repliesOf = id => s.comments.filter(r => r.parent === id).map(r => ({ ...base, id: r.id, step: map.keyOf(r.step), body: r.body, ...withFiles(r), parent_id: id, created_at: r.at || '', updated_at: r.upd || r.at || '' }));
   const free = s.comments.filter(c => !c.parent).map(c => ({
-    ...base, id: c.id, step: map.keyOf(c.step) ?? c.key, body: c.body, pin: null, edit: null, item_id: c.item ?? null,
+    ...base, id: c.id, step: map.keyOf(c.step) ?? c.key, body: c.body, ...withFiles(c), pin: null, edit: null, item_id: c.item ?? null,
     created_at: c.at || '', updated_at: c.upd || c.at || '',
-    replies: s.comments.filter(r => r.parent === c.id).map(r => ({ ...base, id: r.id, step: map.keyOf(r.step), body: r.body, parent_id: c.id, created_at: r.at || '', updated_at: r.upd || r.at || '' })),
+    replies: repliesOf(c.id),
   }));
-  const pins = s.pins.map(p => ({ ...base, id: p.id, step: map.keyOf(p.step), body: p.note || '', pin: map.pinOf(p), edit: null, created_at: p.at || iso(p.id), updated_at: p.upd || p.at || iso(p.id) }));
+  const pins = s.pins.map(p => ({ ...base, id: p.id, step: map.keyOf(p.step), body: p.note || '', ...withFiles(p), replies: repliesOf(p.id), pin: map.pinOf(p), edit: null, created_at: p.at || iso(p.id), updated_at: p.upd || p.at || iso(p.id) }));
   const edits = s.edits.map(x => ({ ...base, id: x.id, step: map.keyOf(x.step), body: '', pin: { ...map.pinOf({ ...x, x: 0, y: 0, text: '' }), box: null }, edit: { from: x.from, to: x.to }, created_at: x.at || iso(x.id), updated_at: x.at || iso(x.id) }));
   const styles = s.styles.map(x => ({ ...base, id: x.id, step: map.keyOf(x.step), body: '', pin: { ...map.pinOf({ ...x, x: 0, y: 0, text: '' }), box: null }, edit: null,
     style: cleanStyle(x), created_at: x.at || iso(x.id), updated_at: x.at || iso(x.id) })).filter(c => c.style);
@@ -118,7 +124,7 @@ export function nextId(s, now = Date.now()) {
 export function addComment(s, map, body, me = ME, now = Date.now()) {
   const n = map.nOf(body.step);
   if (!n) { throw Object.assign(new Error('unknown step'), { status: 422 }); }
-  const id = nextId(s, now), at = new Date(now).toISOString();
+  const id = nextId(s, now), at = new Date(now).toISOString(), files = cleanFiles(body.files);
   if (body.style) {
     const style = cleanStyle(body.style), p = body.pin || {};
     if (!style) { throw Object.assign(new Error('nothing to restyle'), { status: 422 }); }
@@ -131,18 +137,21 @@ export function addComment(s, map, body, me = ME, now = Date.now()) {
     const p = body.pin;
     const no = Math.max(0, ...s.pins.filter(q => q.step === n).map(q => +q.no || 0)) + 1;
     s.pins.push({ type: p.box ? 'box' : 'pin', step: n, key: p.option || '', dev: p.device, crop: p.src === 'crop', src: map.absOf(p.src, n, p.option),
-      x: p.x, y: p.y, ...(p.box ? { w: p.box.w, h: p.box.h, texts: p.box.texts || [] } : {}), text: p.text || '', id, no, note: body.body || '', at });
+      x: p.x, y: p.y, ...(p.box ? { w: p.box.w, h: p.box.h, texts: p.box.texts || [] } : {}), text: p.text || '', id, no, note: body.body || '', at, ...withFiles({ files }) });
   } else {
-    s.comments.push({ id, step: n, body: body.body, at, ...(body.parent_id ? { parent: body.parent_id } : {}), ...(body.item_id ? { item: body.item_id } : {}) });
+    s.comments.push({ id, step: n, body: body.body, at, ...withFiles({ files }), ...(body.parent_id ? { parent: body.parent_id } : {}), ...(body.item_id ? { item: body.item_id } : {}) });
   }
   syncNotes(s);
   return toPayload(s, map, me).comments.flatMap(c => [c, ...c.replies]).find(c => c.id === id);
 }
 
-export function editComment(s, map, id, text, me = ME) {
+/* `more`: files added while editing, after the ones it has */
+export function editComment(s, map, id, text, me = ME, more = []) {
   const at = new Date().toISOString();
   const c = s.comments.find(x => x.id === id), p = s.pins.find(x => x.id === id);
   if (c) { c.body = text; c.upd = at; } else if (p) { p.note = text; p.upd = at; } else { throw Object.assign(new Error('not found'), { status: 404 }); }
+  const added = cleanFiles(more);
+  if (added.length) { (c || p).files = [...((c || p).files || []), ...added]; }
   syncNotes(s);
   return toPayload(s, map, me).comments.flatMap(x => [x, ...x.replies]).find(x => x.id === id);
 }
@@ -194,11 +203,12 @@ export function fromReviewJson(rv, { rebase = x => x } = {}) {
   const s = emptyState();
   s.overall = rv?.overall || '';
   if (rv?.stateAt) { s.savedAt = rv.stateAt; }
-  const moved = list => (Array.isArray(list) ? list : []).map(x => (typeof x?.src === 'string' ? { ...x, src: rebase(x.src) } : x));
+  const refiled = x => (x?.files?.length ? { ...x, files: x.files.map(f => (typeof f?.url === 'string' ? { ...f, url: rebase(f.url) } : f)) } : x);
+  const moved = list => (Array.isArray(list) ? list : []).map(x => refiled(typeof x?.src === 'string' ? { ...x, src: rebase(x.src) } : x));
   (rv?.steps || []).forEach(x => {
     if (Array.isArray(x.picks) && x.picks.length) { s.picks[x.n] = x.picks; }
     if (x.note) { s.notes[x.n] = x.note; }
-    if (Array.isArray(x.comments)) { s.comments.push(...x.comments); } else if (x.note) { s.comments.push({ id: x.n, step: x.n, body: x.note, at: rv.savedAt || '' }); }
+    if (Array.isArray(x.comments)) { s.comments.push(...x.comments.map(refiled)); } else if (x.note) { s.comments.push({ id: x.n, step: x.n, body: x.note, at: rv.savedAt || '' }); }
     if (x.seen) { s.seen[x.n] = true; }
     s.pins.push(...moved(x.pins));
     s.edits.push(...moved(x.edits));

@@ -19,6 +19,7 @@ import { fitScale, showKey, slideOfOption, slideOfStep, slidesOf } from './show.
 import { ZOOM_STEPS, anchorScroll, frameScale, parseScale, stepZoom, toPage, wheelZoom, zoomLabel } from './zoom.js';
 import { groupKey, frameKey, snapShift, movedIn, withoutMode, withShift, extentOf } from './layout.js';
 import { openShares, shareItems } from './shares.js';
+import { createFiles, filesHtml, wantsFiles } from './files.js';
 import { STYLE_PROPS, styleMark, styleValue, styleWords } from './styles.js';
 import { ALL, cleanTweaks, effectiveTweaks, parseTweaks, tweakLines, tweakPlan, tweakText, tweakValue, withQuery } from './tweaks.js';
 import { PHONE_QUERY, phoneTools, phoneMode, phoneDevice, pinchOf, pinchStep } from './phone.js';
@@ -90,6 +91,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const api = store || KradanStore(boot);
   /* what this store offers; a missing cap means the board's own behaviour */
   const caps = { multiUser: true, presence: true, decide: true, ...(api.caps || {}) };
+  /* what a host trims (ext): its tools (all of them by default), the tweak controls, and a pin button in เลื่อนดู. The
+     workbench keeps few (owner, 2026-12-27): จัดวาง, ปรับ and the drawing tools went almost unused there */
+  const TOOLSET = TOOLS.filter(k => (ext.tools || TOOLS).includes(k));
+  const DRAWS = TOOLSET.some(k => DRAW_TOOLS.includes(k));
+  const SCROLL_PIN = !!ext.scrollPin;
   /* where frames load from: the store may serve them same-origin (the workbench), else the sandboxed signed prefix */
   const hosting = api.frames || {};
   const Q = new URLSearchParams(location.search);
@@ -131,7 +137,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     sync: Q.get('sync') !== 'off',
     side: !PANE && Q.get('side') !== 'off',
     panel: !PANE && Q.get('panel') !== 'off',
-    tool: (PANE ? VIEW_TOOLS : TOOLS).includes(Q.get('tool')) ? Q.get('tool') : 'hand',
+    tool: (PANE ? VIEW_TOOLS : TOOLSET).includes(Q.get('tool')) ? Q.get('tool') : 'hand',
     /* เลื่อนดู: 'fit' (the column's width, up to 2×) or a percent, from the URL, else this viewer's last (zoom.js) */
     scale: (Q.has('scale') ? parseScale(Q.get('scale')) : parseScale(getLocal(SCALE_KEY))) || 'fit',
     mini: !PANE && Q.get('mini') !== 'off',
@@ -361,10 +367,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       return;
     }
     if (type === 'pointerdown') { closeCtx(); return; }
+    /* a paste while the focus is inside a screen */
+    if (type === 'paste') { if (FILES) { takePaste([...(d.files || [])].filter(x => x instanceof File), String(d.text || ''), null); } return; }
     if (type === 'key') {
       if (d.code === 'Space') { if (list) { if (!d.up) { pageScroll(d.shift ? -1 : 1); } } else { spacePan(!d.up); } return; }
       if (d.code === 'KeyF') { present(); return; }
-      if (d.code === 'Escape') { closeCtx(); closePop(false); return; }
+      if (d.code === 'Escape') { closeCtx(); closePop(false); if (list && ui.tool === 'pin') { setTool('hand'); } return; }
       if (d.code === 'ArrowLeft' || d.code === 'ArrowRight') { if (list) { go(ui.step + (d.code === 'ArrowRight' ? 1 : -1)); } return; }
       if (list && zoomKey(d.code, d.shift)) { return; }
       if (d.shift && d.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); return; }
@@ -702,6 +710,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   }
   /* what is typed in the panel outlives its re-render: drafts per step, and the focus and caret (T192) */
   const keep = createKeep(), popKeep = createKeep();
+  /* what each comment box holds in files; boxes are named by step, as the drafts are */
+  const FILES = !!caps.commentFiles;
+  const files = FILES ? createFiles({ upload: f => api.attach(f), allowed: f => items.allowed(f), onFail: f => toast(t('upload_failed', { name: f.name })), remove: t('delete') }) : null;
+  const boxKey = what => `${step().key}|${what}`;
   let panelKey = null, panelStale = false;
   const grow = ta => { ta.style.height = 'auto'; ta.style.height = Math.min(innerHeight * 0.5, ta.scrollHeight + 2) + 'px'; };
   /* a draft whose box the render left out: a reply box that was open, an edit that was going on */
@@ -736,11 +748,11 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       ${tweaksHtml(st)}
       <div class="k-hr"></div>
       ${tabsHtml(count)}
-      <div class="k-ppane" role="tabpanel" id="ppane-comments" aria-labelledby="ptab-comments" ${panelTab === 'comments' ? '' : 'hidden'}>
+      <div class="k-ppane" role="tabpanel" id="ppane-comments" aria-labelledby="ptab-comments" ${panelTab === 'comments' || oneTab(count) ? '' : 'hidden'}>
         ${entries.length ? '' : `<div class="k-lab">${esc(t('no_comments'))}</div>`}
         <div class="k-thread">${entries.map(x => x.html).join('')}</div>
         ${CAN_WRITE() ? composer('') : ''}</div>
-      <div class="k-ppane" role="tabpanel" id="ppane-drawings" aria-labelledby="ptab-drawings" ${panelTab === 'drawings' ? '' : 'hidden'}>
+      <div class="k-ppane" role="tabpanel" id="ppane-drawings" aria-labelledby="ptab-drawings" ${panelTab === 'drawings' && !oneTab(count) ? '' : 'hidden'}>
         ${drawings.length ? items.rowsHtml(drawings) : `<div class="k-lab">${esc(t('no_drawings'))}</div>`}</div>
       ${ext.panelEnd ? ext.panelEnd(host) : ''}`;
     panelKey = key;
@@ -754,7 +766,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
      segmented control for a choice, a switch, a slider with its value; each with a reset. With two options or more,
      ใช้กับ says whether a change goes to every option (fair to compare) or overrides one */
   function tweaksHtml(st) {
-    if (!st.tweaks?.length || st.form) { return ''; }
+    if (ext.tweaks === false || !st.tweaks?.length || st.form) { return ''; }
     const opts = optionKeys(st), scope = scopeOf(st), vals = myTweaks(st.key);
     const eff = effectiveTweaks(st.tweaks, vals, scope), own = vals[scope || ALL] || {};
     const words = { on: t('tweak_on'), off: t('tweak_off') }, dis = CAN_PICK() ? '' : 'disabled';
@@ -785,7 +797,10 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   /* ความเห็น and ภาพวาด as two icon tabs where the ความเห็น header was (owner, 2026-10-28); the open one per viewer */
   const PANEL_TAB = ext.localKeys?.panelTab || 'kradan:panel-tab';
   let panelTab = tabOf(getLocal(PANEL_TAB));
+  /* without the drawing tools there is one tab's worth; an old review that holds drawings still gets both */
+  const oneTab = count => !DRAWS && !count.drawings;
   function tabsHtml(count) {
+    if (oneTab(count)) { return `<div class="k-ph">${esc(t('comments'))}${count.comments ? ` <span class="tnum">${count.comments}</span>` : ''}</div>`; }
     return `<div class="k-ptabs" role="tablist">${PANEL_TABS.map(k => {
       const on = k === panelTab, name = t(k === 'comments' ? 'comments' : 'drawings');
       return `<button class="k-ptab" role="tab" id="ptab-${k}" data-ptab="${k}" aria-controls="ppane-${k}" aria-selected="${on}" tabindex="${on ? 0 : -1}" title="${esc(name)}" aria-label="${esc(`${name} ${count[k]}`)}">${svg(k)}<span class="tnum">${count[k]}</span></button>`;
@@ -823,7 +838,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const acts = CAN_WRITE() ? [top && !pop && caps.multiUser ? act('data-reply', 'reply', t('reply')) : '', mine && !c.edit && !c.style && c.body ? act('data-cedit', 'pencil', t('edit')) : '', mine && typeof c.id === 'number' ? act('data-cdel', 'trash', t('delete')) : ''].join('') : '';
     const edited = c.updated_at && c.created_at && Date.parse(c.updated_at) - Date.parse(c.created_at) > 1000 ? ` · ${t('edited')}` : '';
     return `<div class="k-cm" ${pop ? '' : `id="c-${c.id}"`} data-cid="${c.id}">${avatar(c.user, { tip: c.user.name })}<div class="h"><b>${esc(c.user.name)}</b><span data-tip="${esc(shortDate(c.created_at, true))}">${esc(when(c.created_at))}${edited}</span>${acts ? `<span class="acts">${acts}</span>` : ''}</div>
-      ${where(c)}${c.body ? `<div class="b">${esc(c.body)}</div>` : ''}
+      ${where(c)}${c.body ? `<div class="b">${esc(c.body)}</div>` : ''}${filesHtml(c.files)}
       ${top && (c.replies || []).length ? `<div class="k-replies">${c.replies.map(r => commentHtml(r, false, pop)).join('')}</div>` : ''}
       ${top && !pop ? `<div class="k-replybox" data-replybox="${c.id}" hidden></div>` : ''}</div>`;
   }
@@ -840,12 +855,12 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const c = COMMENTS.flatMap(x => [x, ...(x.replies || [])]).find(x => x.id === id);
     const b = root && $(`[data-cid="${id}"] > .b`, root);
     if (!c || !b) { return; }
-    b.innerHTML = `<form class="k-compose" data-editform="${c.id}"><textarea rows="2">${esc(c.body)}</textarea><button class="k-btn" type="submit">${t('save')}</button></form>`;
+    b.innerHTML = `<form class="k-compose" data-editform="${c.id}">${FILES ? files.slot(boxKey(`edit:${c.id}`)) : ''}<textarea rows="2">${esc(c.body)}</textarea><button class="k-btn" type="submit">${t('save')}</button></form>`;
     const ta = $('textarea', b);
     grow(ta);
     if (focus) { ta.focus(); ta.setSelectionRange?.(ta.value.length, ta.value.length); }
   }
-  const composer = (parent, ph = t('comment_ph')) => `<form class="k-compose" data-compose="${parent}"><textarea rows="1" placeholder="${esc(ph)}"></textarea><button class="k-btn" type="submit">${t('send')}</button></form>`;
+  const composer = (parent, ph = t('comment_ph')) => `<form class="k-compose" data-compose="${parent}">${FILES ? files.slot(boxKey(`compose:${parent}`)) : ''}<textarea rows="1" placeholder="${esc(ph)}"></textarea><button class="k-btn" type="submit">${t('send')}</button></form>`;
 
   function renderCanvas() {
     closePop();
@@ -857,6 +872,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     bridge.clear();
     cv.classList.toggle('formmode', !!st.form);
     cv.classList.toggle('scrollmode', scrolling());
+    cv.classList.toggle('scrollpin', scrolling() && SCROLL_PIN);
     $('#rearr').hidden = true;
     if (st.form) { renderForm(st); return; }
     const groups = plan();
@@ -864,7 +880,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       /* phone screens sit side by side; anything wider stacks, each under its own sticky header */
       const row = groups.every(g => g.cells.every(c => c.dev === 'phone'));
       cv.style.setProperty('--z', 1);
-      cv.innerHTML = `<div class="k-scroll" id="scroll"><div class="k-scol">${scrollHeadHtml(st)}<div class="k-sopts ${row ? 'row' : ''}" id="sopts">${groups.map((g, gi) => scrollGroupHtml(st, g, gi)).join('')}</div></div></div>`;
+      cv.innerHTML = `<div class="k-scroll" id="scroll"><div class="k-scol">${scrollHeadHtml(st)}<div class="k-sopts ${row ? 'row' : ''}" id="sopts">${groups.map((g, gi) => scrollGroupHtml(st, g, gi)).join('')}</div></div></div>${SCROLL_PIN && !PANE && CAN_WRITE() ? `<div class="k-tools k-stools" id="tools">${scrollbar()}</div>` : ''}`;
       $('#scroll').addEventListener('scroll', () => { closeCtx(); placeThread(); }, { passive: true });
     } else {
       cv.innerHTML = `<div class="k-board" id="board">${questionHtml(st)}<div class="grps" id="grps">${groups.map((g, gi) => groupHtml(st, g, gi)).join('')}</div></div>
@@ -924,13 +940,20 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       <span class="k-optmark">${CHECK}</span></label>`).join('');
   }
   /* มือจับ กดในจอ | ปักโน้ต แก้คำ | โน้ต ข้อความ ปากกา ลูกศร สี่เหลี่ยม วงรี | สี */
+  /* เลื่อนดู's two (ext.scrollPin): press the screens, or pin a note with a plain click. Right-click pins as before */
+  function scrollbar() {
+    return [['hand', 'use', 'V'], ['pin', 'pin', 'C']].map(([tool, k, kb]) => `<button class="k-ib k-lbl" data-tool="${tool}" data-tip="${esc(t(`tool_${k}`))} (${kb})">${svg(k)}<span>${esc(t(`tool_${k}`))}</span></button>`).join('');
+  }
   function toolbar() {
     const btn = k => `<button class="k-ib" data-tool="${k}" data-tip="${esc(t(`tool_${k}`))} (${TOOL_KEYS[k]})">${svg(k)}</button>`;
     const sep = '<span class="k-tsep"></span>';
     if (phone) { return phoneTools(CAN_WRITE(), VIEW_TOOLS).map(btn).join(''); }
     if (!CAN_WRITE()) { return LOOK_TOOLS.map(btn).join(''); }
     const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
-    return [LOOK_TOOLS, ['pin', 'edit', 'style'], DRAW_TOOLS].map(g => g.map(btn).join('')).join(sep)
+    const groups = [LOOK_TOOLS, ['pin', 'edit', 'style'], DRAW_TOOLS].map(g => g.filter(k => TOOLSET.includes(k)).map(btn).join('')).filter(Boolean).join(sep);
+    /* the colour, undo and redo belong to what is drawn or restyled */
+    if (!DRAWS && !TOOLSET.includes('style')) { return groups; }
+    return groups
       + `${sep}<button class="k-ib k-colorb" data-act="colors" data-tip="${esc(t('colour'))}"><span class="k-dot" id="colordot"></span></button>`
       + `${sep}<button class="k-ib" data-act="undo" data-tip="${esc(t('undo'))} (${mod}Z)" aria-label="${esc(t('undo'))}" disabled>${svg('undo')}</button><button class="k-ib" data-act="redo" data-tip="${esc(t('redo'))} (${mod}⇧Z)" aria-label="${esc(t('redo'))}" disabled>${svg('redo')}</button>`;
   }
@@ -1409,7 +1432,8 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     pop = null;
     const note = $('textarea', p.el).value.trim();
     p.el.remove();
-    if (save && note) { postComment({ step: p.step, body: note, pin: p.pin }); }
+    if (!save) { files?.clear('pop'); return null; }
+    return (note || files?.has('pop')) ? sendFiles('pop', { step: p.step, body: note, pin: p.pin }) : null;
   }
   async function dropPin(f, ev) {
     if (!CAN_WRITE()) { return; }
@@ -1423,8 +1447,9 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     el.className = 'k-pop';
     el.style.left = Math.min(innerWidth - 300, ev.clientX + 12) + 'px';
     el.style.top = Math.min(innerHeight - 180, ev.clientY + 12) + 'px';
-    const at = [pin.option, pin.src === 'crop' ? '' : devName(pin.device), pin.text ? `“${pin.text}”` : ''].filter(Boolean).join(' ');
-    el.innerHTML = `<div class="at">${esc(at)}</div><textarea placeholder="${esc(t('pin_ph'))}"></textarea><div class="row"><button class="k-btn" data-x>${t('cancel')}</button><button class="k-btn k-primary" data-ok>${pin.box ? t('box_ok') : t('pin_ok')}</button></div>`;
+    /* no pin: a note on the step, for a paste where no comment box is in view */
+    const at = pin ? [pin.option, pin.src === 'crop' ? '' : devName(pin.device), pin.text ? `“${pin.text}”` : ''].filter(Boolean).join(' ') : step().title;
+    el.innerHTML = `<div class="at">${esc(at)}</div>${FILES ? files.slot('pop') : ''}<textarea placeholder="${esc(t('pin_ph'))}"></textarea><div class="row"><button class="k-btn" data-x>${t('cancel')}</button><button class="k-btn k-primary" data-ok>${!pin || pin.box ? t('box_ok') : t('pin_ok')}</button></div>`;
     document.body.appendChild(el);
     pop = { el, pin, step: step().key };
     $('textarea', el).focus();
@@ -1709,13 +1734,80 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     COMMENTS = COMMENTS.filter(c => c.id !== id).map(c => ({ ...c, replies: (c.replies || []).filter(r => r.id !== id) }));
     if (refresh) { renderSide(); renderPanel(); renderPins(); frames.forEach(applyEdits); frames.forEach(f => applyStyles(f)); }
   }
-  async function patchComment(id, text) {
+  /* a box with files: they finish uploading, then the comment goes with them; a comment that can't be saved keeps them */
+  async function sendFiles(key, body, post = postComment) {
+    if (!FILES) { return post(body); }
+    const held = files.take(key), list = await held.saved;
+    if (!list.length && !String(body.body || '').trim()) { return null; }
+    const c = await post(list.length ? { ...body, files: list } : body);
+    if (c) { held.done(); } else { held.back(); }
+    return c;
+  }
+  async function patchComment(id, text, more = []) {
     try {
-      const res = await api.editComment(id, text);
+      const res = await api.editComment(id, text, ...(more.length ? [more] : []));
       const c = res?.comment ?? res;
       COMMENTS = COMMENTS.map(x => (x.id === id ? { ...x, ...c, replies: x.replies } : { ...x, replies: (x.replies || []).map(r => (r.id === id ? { ...r, ...c } : r)) }));
       renderPanel();
-    } catch { toast(t('save_failed')); }
+      return c;
+    } catch { toast(t('save_failed')); return null; }
+  }
+
+  /* ---------- pictures and files on a comment (files.js) ---------- */
+  /* the comment box a paste or a drop belongs to: the one it happened in, else the one open, else the panel's; with no
+     panel in view (the pane, a phone, a hidden panel) a note on the step opens */
+  function boxFor(target) {
+    const near = target?.closest?.('.k-compose, .k-pop, .k-shownote');
+    if (near && $('[data-files]', near)) { return near; }
+    if (show) { openShowNote(); return $('.k-shownote', show.el); }
+    if (pop) { return pop.el; }
+    if (threadPop && $('[data-compose]', threadPop.el)) { return $('[data-compose]', threadPop.el); }
+    if (!PANE && !phone && ui.panel) { return $('#ppane-comments > .k-compose'); }
+    openPop(null, { clientX: innerWidth / 2 - 150, clientY: innerHeight / 3 });
+    return pop.el;
+  }
+  function takePaste(list, text, target) {
+    if (!CAN_WRITE() || document.querySelector('.k-modal')) { return false; }
+    const typed = target?.closest?.('input, textarea, [contenteditable]'), ours = target?.closest?.('.k-compose, .k-pop, .k-shownote');
+    if (typed && !ours) { return false; }
+    const bring = wantsFiles(list, text, !!typed);
+    if (!bring && (typed || !text.trim())) { return false; }
+    const box = boxFor(target), ta = box && $('textarea', box);
+    if (!ta) { return false; }
+    if (bring) { files.add($('[data-files]', box).dataset.files, list); } else {
+      ta.value = ta.value ? `${ta.value}\n${text.trim()}` : text.trim();
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    ta.focus();
+    return true;
+  }
+  /* what is typed or attached but not added yet goes with the review instead of being left behind (one local user) */
+  async function flushDrafts() {
+    if (!FILES || !CAN_WRITE()) { return; }
+    await closePop(true);
+    if (threadPop) { closeThread(); }
+    if (panelKey !== null) { keep.save($('#panel'), panelKey); }
+    /* a pin's popover keeps its drafts under "pop"; its reply names the pin, whose step it is */
+    const stepOf = id => COMMENTS.find(c => String(c.id) === String(id))?.step;
+    const boxes = new Map();
+    const note = (map, scoped) => [...map.drafts].forEach(([k, text]) => {
+      const at = k.lastIndexOf('|compose:');
+      if (at < 0) { return; }
+      const to = k.slice(at + 9), st = scoped ? k.slice(0, at) : stepOf(to);
+      if (st && STEPS.some(s => s.key === st)) { boxes.set(`${st}|compose:${to}`, { step: st, to, text: String(text).trim() }); }
+      map.drafts.delete(k);
+    });
+    note(keep, true);
+    note(popKeep, false);
+    files.keys().forEach(k => { const at = k.lastIndexOf('|compose:'); if (at >= 0 && !boxes.has(k)) { boxes.set(k, { step: k.slice(0, at), to: k.slice(at + 9), text: '' }); } });
+    if (!boxes.size) { return; }
+    /* the boxes on screen are sent now: their text must not come back as a draft */
+    $$('#panel .k-compose textarea').forEach(ta => { ta.disabled = true; });
+    for (const [key, b] of boxes) {
+      const c = await sendFiles(key, { step: b.step, body: b.text, ...(/^\d+$/.test(b.to) ? { parent_id: +b.to } : {}), ...(b.to.startsWith('item:') ? { item_id: +b.to.slice(5) } : {}) });
+      if (!c && b.text) { keep.drafts.set(key, b.text); }
+    }
+    renderPanel();
   }
 
   /* ---------- fresh answers from everyone, and a re-push of this round ---------- */
@@ -1782,7 +1874,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
       '<hr>',
     ].join('') : '';
     /* pane mode has no tool bar, minimap or copy, so the menu doesn't offer them either */
-    const tools = (PANE || $('#scroll') ? [] : TOOLS.filter(k => CAN_WRITE() || LOOK_TOOLS.includes(k)))
+    const tools = (PANE || $('#scroll') ? [] : TOOLSET.filter(k => CAN_WRITE() || LOOK_TOOLS.includes(k)))
       .map(k => item(`tool:${k}`, t(`tool_${k}`), TOOL_KEYS[k], { check: ui.tool === k, ic: icon(k) })).join('');
     const el = document.createElement('div');
     el.className = 'k-ctx';
@@ -1815,7 +1907,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
 
   /* ---------- คัดลอกให้ Claude: the server's export.md ---------- */
   async function openCopy() {
-    closePop(true);
+    if (FILES) { await flushDrafts(); } else { closePop(true); }
     const m = modal(`<div class="box">${ext.copyHead ? `<div data-exthead>${ext.copyHead(host)}</div>` : ''}<pre>${esc(t('loading'))}</pre><div class="row"><button class="k-btn" data-x>${t('close')}</button><button class="k-btn k-primary" data-copy disabled>${t('copy')}</button></div></div>`);
     let text = '';
     const fill = async () => {
@@ -2000,7 +2092,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     el.className = 'k-present k-show awake';
     el.tabIndex = -1;
     el.innerHTML = `<div class="k-showscroll"><div class="k-showstage"></div></div><div class="k-showhead"></div>
-      <form class="k-shownote" hidden><textarea rows="3" placeholder="${esc(t('show_note_ph'))}"></textarea>
+      <form class="k-shownote" hidden>${FILES ? files.slot('show') : ''}<textarea rows="3" placeholder="${esc(t('show_note_ph'))}"></textarea>
         <div class="row"><span>${esc(t('show_note_keys'))}</span><button class="k-btn" type="button" data-show="unnote">${esc(t('cancel'))}</button><button class="k-btn k-primary" type="submit">${esc(t('save'))}</button></div></form>
       <div class="k-pbar"><button data-show="prev" title="${esc(t('prev'))}">${svg('prev')}</button><span class="k-pnum"></span><button data-show="next" title="${esc(t('next'))}">${svg('next')}</button>
         <span class="k-showkeys">${esc(t('show_keys'))}</span>
@@ -2146,13 +2238,14 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const form = $('.k-shownote', show.el);
     form.hidden = true;
     $('textarea', form).value = '';
+    files?.clear('show');
     show.el.focus();
   }
   async function saveShowNote() {
     const ta = $('.k-shownote textarea', show.el), text = ta.value.trim();
-    if (!text) { closeShowNote(); return; }
+    if (!text && !files?.has('show')) { closeShowNote(); return; }
     ta.disabled = true;
-    const c = await postComment({ step: step().key, body: text });
+    const c = await sendFiles('show', { step: step().key, body: text });
     ta.disabled = false;
     if (c) { closeShowNote(); toast(t('show_noted')); }
   }
@@ -2214,15 +2307,21 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if (moved) { presence?.moved(); }
   }
   function toolKey(code) {
-    if ($('#scroll')) { return false; }
-    const tool = (PANE ? VIEW_TOOLS : TOOLS).find(k => `Key${TOOL_KEYS[k]}` === code);
+    if ($('#scroll')) {
+      const to = SCROLL_PIN && !PANE && CAN_WRITE() ? { KeyC: 'pin', KeyV: 'hand', KeyH: 'hand' }[code] : null;
+      if (to) { setTool(to); writeUrl(); }
+      return !!to;
+    }
+    const tool = (PANE ? VIEW_TOOLS : TOOLSET).find(k => `Key${TOOL_KEYS[k]}` === code);
     if (tool) { setTool(tool); writeUrl(); return true; }
     if (code === 'KeyM') { toggleMini(); return true; }
     return false;
   }
   function spacePan(on) { $('#canvas').classList.toggle('spacepan', on); }
   function setTool(tool) {
-    if (!CAN_WRITE() && !LOOK_TOOLS.includes(tool)) { tool = 'hand'; }
+    if ((!CAN_WRITE() && !LOOK_TOOLS.includes(tool)) || !TOOLSET.includes(tool)) { tool = 'hand'; }
+    /* เลื่อนดู knows two: pin, or the screens as they are */
+    if (SCROLL_PIN && $('#scroll') && tool !== 'pin') { tool = 'hand'; }
     ui.tool = tool;
     const cv = $('#canvas');
     TOOLS.forEach(k => cv.classList.toggle(`tool-${k}`, k === tool));
@@ -2301,6 +2400,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     }
     const t0 = e.target.closest('button, a, .pinlayer, .pinmark, .boxmark, [data-goitem]');
     if (!t0) { return; }
+    if (t0.dataset.filex) { files.drop(t0.dataset.filex); return; }
     if (t0.dataset.pinx) { removeComment(+t0.dataset.pinx); return; }
     if (t0.matches('.pinmark, .boxmark') && t0.dataset.pin) { openThread(+t0.dataset.pin, t0); focusComment(t0.dataset.pin, false); return; }
     if (t0.classList.contains('pinlayer')) {
@@ -2367,14 +2467,18 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     const form = e.target.closest('.k-compose');
     if (!form) { return; }
     e.preventDefault();
-    const ta = $('textarea', form), text = ta.value.trim();
-    if (!text) { return; }
+    const ta = $('textarea', form), text = ta.value.trim(), box = $('[data-files]', form)?.dataset.files;
+    if (!text && !(box && files.has(box))) { return; }
     ta.disabled = true;
-    if (form.dataset.editform) { await patchComment(+form.dataset.editform, text); return; }
+    if (form.dataset.editform) {
+      const id = +form.dataset.editform;
+      if (box) { await sendFiles(box, { body: text }, b => patchComment(id, b.body, b.files)); } else { await patchComment(id, text); }
+      return;
+    }
     /* "item:12" is a reply to an item (its comments carry item_id), a number a reply to a comment */
     const to = form.dataset.compose || '';
     const parent = /^\d+$/.test(to) ? +to : null, itemId = to.startsWith('item:') ? +to.slice(5) : null;
-    const c = await postComment({ step: step().key, body: text, ...(parent ? { parent_id: parent } : {}), ...(itemId ? { item_id: itemId } : {}) });
+    const c = await sendFiles(box, { step: step().key, body: text, ...(parent ? { parent_id: parent } : {}), ...(itemId ? { item_id: itemId } : {}) });
     if (!c) { ta.disabled = false; }
   });
   document.addEventListener('keydown', e => {
@@ -2400,6 +2504,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     if ($('#scroll') && !e.metaKey && !e.ctrlKey && !e.altKey && zoomKey(e.code, e.shiftKey)) { e.preventDefault(); return; }
     if (e.shiftKey && e.code === 'Digit1') { ui.zoom = 'fit'; writeUrl(); fit(); }
     if (e.shiftKey && e.code === 'Digit0') { zoomCenter(1 / view.z); }
+    if (e.key === 'Escape' && $('#scroll') && ui.tool === 'pin' && !pop && !threadPop && !ctx) { setTool('hand'); writeUrl(); return; }
     if (e.key === 'Escape') { closeCtx(); closePop(false); closeThread(); $$('.k-modal').pop()?.remove(); setDrawer(null); }
   });
   document.addEventListener('keyup', e => { if (e.code === 'Space') { spacePan(false); } });
@@ -2626,6 +2731,7 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
   const host = {
     t, store: api, caps, boot,
     board: () => B, round: () => R, steps: () => STEPS, step, old: OLD, pane: PANE,
+    flush: () => flushDrafts(),
     go: n => go(n), renderSide: () => renderSide(), reloadBoards: () => loadBoards(),
     /* the steps this viewer hasn't answered, or whose update they haven't looked at (numbered from 1) */
     missing: unanswered,
@@ -2645,7 +2751,27 @@ export function mountBoard(boot, root, { store, ext = {} } = {}) {
     board: () => B, round: () => R, step, frames: () => frames, tool: () => ui.tool, canWrite: CAN_WRITE, centerOn, multiUser: caps.multiUser,
     onChange: () => { renderSide(); panelSoon(); },
     onHistory: () => paintUndo(),
+    /* pasted and dropped files go on a comment, not on the canvas */
+    ownFiles: FILES,
   });
+  if (FILES) {
+    document.addEventListener('paste', e => {
+      const cd = e.clipboardData;
+      if (cd && takePaste([...(cd.files || [])], cd.getData('text/plain') || '', e.target)) { e.preventDefault(); }
+    });
+    /* a drag over a screen would drop into its frame, so the frames let go while files are dragged (filedrag) */
+    const dragging = on => $('#app')?.classList.toggle('filedrag', on);
+    const withFiles = e => CAN_WRITE() && [...(e.dataTransfer?.types || [])].includes('Files');
+    document.addEventListener('dragenter', e => { if (withFiles(e)) { dragging(true); } });
+    document.addEventListener('dragover', e => { if (withFiles(e)) { e.preventDefault(); } });
+    document.addEventListener('dragleave', e => { if (!e.relatedTarget) { dragging(false); } });
+    document.addEventListener('drop', e => {
+      dragging(false);
+      if (!withFiles(e)) { return; }
+      e.preventDefault();
+      takePaste([...e.dataTransfer.files], '', e.target);
+    });
+  }
 
   /* ---------- start ---------- */
   let started = false;

@@ -163,6 +163,9 @@ export function reviewLocal({ title, steps = [], picks = [], comments = [], item
       default: return noted(`〰${sp} ${w.stroke}${texts.length ? ` ${w.near} ${q([texts[0]])}` : ''}`, it.text);
     }
   }
+  const fileLines = c => (c.files || []).map(f => `  ${/^image\//.test(f.type || '') ? '🖼' : '📎'} ${f.name}${f.path ? ` (${f.path})` : ''}`);
+  /* a comment's files, then what was written under it */
+  const under = c => [...fileLines(c), ...[...(c.replies || [])].sort((a, b) => a.id - b.id).flatMap(r => [...noteLines(r.body).map(l => `  ${l}`), ...fileLines(r)])];
   function details(s) {
     const key = s.key;
     const top = comments.filter(c => c.step === key && !c.parent_id && !c.item_id);
@@ -170,10 +173,10 @@ export function reviewLocal({ title, steps = [], picks = [], comments = [], item
     return [
       /* ⚙ สีหลัก → #1E9C72, ⚙ B สีหลัก → … for an override of one option */
       ...tweakLines(s.tweaks || [], mine(key).tweaks, (s.options || []).map(o => o.key), w).map(l => `⚙ ${l.option ? `${l.option} ` : ''}${l.label} → ${l.text}`),
-      ...top.filter(c => !c.pin && !c.edit && !c.style).flatMap(c => noteLines(c.body)),
-      ...pins.map((c, i) => {
+      ...top.filter(c => !c.pin && !c.edit && !c.style).flatMap(c => [...noteLines(c.body), ...under(c)]),
+      ...pins.flatMap((c, i) => {
         const p = c.pin, said = p.box ? q((p.box.texts || []).slice(0, 3)) : p.text ? q([p.text]) : '';
-        return `${p.box ? '▭' : '📍'}${i + 1} ${at(p.option, p.device, p.src, said)}: ${c.body}`;
+        return [noted(`${p.box ? '▭' : '📍'}${i + 1} ${at(p.option, p.device, p.src, said)}`, c.body), ...under(c)];
       }),
       ...top.filter(c => c.edit).map(c => `✎ ${at(c.pin?.option, c.pin?.device, c.pin?.src)}: ${editWords(c.edit, w.removed)}`),
       /* ◐ A “เล่างานให้เราฟัง” font-size 17 → 19px, ↔ A “sticky note” ย้าย +24, −12 */

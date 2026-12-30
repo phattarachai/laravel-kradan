@@ -694,14 +694,14 @@ export function createItems(ctx) {
     return true;
   }
 
-  document.addEventListener('paste', onPaste);
+  if (!ctx.ownFiles) { document.addEventListener('paste', onPaste); }
   document.addEventListener('dragover', e => {
-    if (!ctx.canWrite() || ![...(e.dataTransfer?.types || [])].includes('Files') || !e.target.closest('#canvas')) { return; }
+    if (ctx.ownFiles || !ctx.canWrite() || ![...(e.dataTransfer?.types || [])].includes('Files') || !e.target.closest('#canvas')) { return; }
     e.preventDefault();
     $('#canvas').classList.add('dropping');
   });
   document.addEventListener('dragleave', e => { if (!e.relatedTarget || !e.relatedTarget.closest?.('#canvas')) { $('#canvas')?.classList.remove('dropping'); } });
-  document.addEventListener('drop', e => { if (e.target.closest?.('#canvas')) { onDrop(e); } });
+  document.addEventListener('drop', e => { if (!ctx.ownFiles && e.target.closest?.('#canvas')) { onDrop(e); } });
   document.addEventListener('mousemove', e => {
     state.mouse = { x: e.clientX, y: e.clientY };
     const el = e.target.closest?.('[data-item]');
@@ -727,7 +727,7 @@ export function createItems(ctx) {
   }
 
   return {
-    render, merge, pointerDown, click, keyDown, dblclick, contextMenu, split, rowsHtml, threadEntry, markRows, state, renderSelection: renderBar,
+    allowed, render, merge, pointerDown, click, keyDown, dblclick, contextMenu, split, rowsHtml, threadEntry, markRows, state, renderSelection: renderBar,
     forStep, all: () => ITEMS, busy: () => editing !== null || dragging !== null || drawing !== null,
     deselect: () => { selected = null; $('.k-ibar')?.remove(); markRows(); },
     undo: () => undoRedo('undo'), redo: () => undoRedo('redo'), canUndo: () => history().canUndo(), canRedo: () => history().canRedo(),
