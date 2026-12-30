@@ -14,7 +14,7 @@
   "devDependencies": {
     "esbuild": "^0.25.0",
     "laravel-echo": "^2.1.0",
-    "linkedom": "^0.18.9",
+    "linkedom": "^0.18.15",
     "pusher-js": "^8.4.0"
   }
 }
